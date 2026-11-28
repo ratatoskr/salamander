@@ -222,8 +222,6 @@ pub fn builtins(w: *Writer) Error!void {
         \\  export function as<T = any>(trait: string, obj: unknown): T;
         \\  /** The full name of a declared function, like `"Kai.Player.heal"`, or undefined for anything else. */
         \\  export function nameOf(f: unknown): string | undefined;
-        \\  /** For an `any` parameter: `value` as the type named, like `Vec3`. */
-        \\  export function any(type: string, value: unknown): { type: string; value: unknown };
         \\  /** A function's parameter names, as written. One that isn't a plain name, like `{ a }`, is `""`. */
         \\  export function params(f: (...args: any[]) => any): string[];
         \\  /** A live view of `type`, like `"Player"` or `"u32[4]"`, at `address`. Null at 0. */
@@ -488,7 +486,6 @@ fn typeRef(w: *Writer, s: Schema, r: Ref, use: Use) Error!void {
             .object => "object | null",
             .void => "void",
             .blob => "Uint8Array | null",
-            .any => "{ type: string; value: unknown }",
         }),
         .named => |n| {
             if (s.findTrait(n) != null) {

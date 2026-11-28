@@ -186,43 +186,6 @@ pub const AnyObject = extern struct {
     }
 };
 
-/// A value with its type info, the format's `any`. Borrowed for the call.
-pub const Any = extern struct {
-    type: ?*const core.raw.TypeInfo = null,
-    value: ?*const anyopaque = null,
-
-    /// `v`, a generated type's wire value. It has to outlive the call.
-    pub fn of(v: anytype) Any {
-        const T = @typeInfo(@TypeOf(v)).pointer.child;
-        return .{ .type = &T.salamander_type, .value = v };
-    }
-
-    /// `v`, any generated type's value, as it crosses. What it points at goes in `a`.
-    pub fn from(a: std.mem.Allocator, v: anytype) error{OutOfMemory}!Any {
-        const T = @TypeOf(v);
-        const W = if (@hasDecl(T, "salamander_raw")) T.salamander_raw else T;
-        const wire = try a.create(W);
-        wire.* = try toWire(W, a, v);
-        return .{ .type = &T.salamander_type, .value = wire };
-    }
-
-    /// Its value if it's a `T`, matched by hash. Wire types for ones with plain versions.
-    pub fn as(self: Any, comptime T: type) ?*const T {
-        const info = self.type orelse return null;
-        if (info.hash != T.salamander_type.hash) return null;
-        return @ptrCast(@alignCast(self.value));
-    }
-
-    /// Its value as plain `T`, if it's one, with what it points at in `a`.
-    pub fn lift(self: Any, comptime T: type, a: std.mem.Allocator) error{OutOfMemory}!?T {
-        const W = if (@hasDecl(T, "salamander_raw")) T.salamander_raw else T;
-        const info = self.type orelse return null;
-        if (info.hash != T.salamander_type.hash) return null;
-        const wire: *const W = @ptrCast(@alignCast(self.value));
-        return try fromWire(T, a, wire.*);
-    }
-};
-
 /// Follows fields through pointers, like `follow(manager, "items.table.data")`, each read through `declared.read`.
 /// Null at a null or unreadable pointer. A struct held by value on the way gives a pointer to it.
 pub fn follow(start: anytype, comptime path: []const u8) ?Followed(Start(@TypeOf(start)), path) {

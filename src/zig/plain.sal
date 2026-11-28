@@ -40,12 +40,6 @@ struct Record {
     f32 scale;
 }
 
-// Takes values of any type
-trait Measurer {
-    // How long a Record's JSON is, or 0 for anything else
-    u32 measure(any value);
-}
-
 // One of its members, as its tag says
 enum ShapeKind : u8 { circle, square, label, none }
 

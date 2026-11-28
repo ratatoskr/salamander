@@ -162,13 +162,8 @@ const Checker = struct {
 
     fn ref(c: Checker, r: Ref, use: Use, at: usize) Error!void {
         switch (r) {
-            .prim => |p| {
-                if (p == .void and use != .ret and use != .pointee)
-                    return c.fail(at, "void is only for returns and pointers, like void*", .{});
-                // Its type info is the caller's, which could go away after the call
-                if (p == .any and use != .param)
-                    return c.fail(at, "any is only for parameters, borrowed for the call", .{});
-            },
+            .prim => |p| if (p == .void and use != .ret and use != .pointee)
+                return c.fail(at, "void is only for returns and pointers, like void*", .{}),
             .named => |n| {
                 if (c.s.findType(n)) |t| {
                     if (t.kind == .@"error") return c.fail(at, "{s} is an error set, so it goes after a '!', like 'T!{s}'", .{ n, n });
@@ -188,11 +183,7 @@ const Checker = struct {
             .optional => |child| {
                 switch (child.*) {
                     .optional => return c.fail(at, "?? doesn't mean anything more than ?", .{}),
-                    .prim => |p| switch (p) {
-                        .cstring => return c.fail(at, "a cstring can already be null", .{}),
-                        .any => return c.fail(at, "an any can already be empty, with no type", .{}),
-                        else => {},
-                    },
+                    .prim => |p| if (p == .cstring) return c.fail(at, "a cstring can already be null", .{}),
                     .result => return c.fail(at, "an optional result is written '?T!E'", .{}),
                     else => {},
                 }
@@ -229,7 +220,7 @@ const Checker = struct {
     /// Memory with nothing the callee could keep pointing at, so it's fine to write over.
     fn plainValue(c: Checker, r: Schema.Ref) bool {
         return switch (r) {
-            .prim => |p| p != .string and p != .object and p != .blob and p != .void and p != .cstring and p != .any,
+            .prim => |p| p != .string and p != .object and p != .blob and p != .void and p != .cstring,
             .named => |n| if (c.s.findType(n)) |t| switch (t.kind) {
                 .@"struct", .@"union", .@"enum", .bitfield => !c.s.holdsObject(r),
                 else => false,

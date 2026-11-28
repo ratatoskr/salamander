@@ -229,12 +229,6 @@ pub fn builtins(w: *Writer) Error!void {
         \\---@return string|nil
         \\function salamander.nameOf(f) end
         \\
-        \\---For an `any` parameter: `value` as the type named, like `Vec3`.
-        \\---@param type string
-        \\---@param value any
-        \\---@return {type: string, value: any}
-        \\function salamander.any(type, value) end
-        \\
         \\---A Lua function's parameter names, in order.
         \\---@param f function
         \\---@return string[]
@@ -508,7 +502,6 @@ fn typeRef(w: *Writer, s: Schema, r: Ref, use: Use) Error!void {
             .utf8, .utf16, .string, .blob => "string",
             .cstring => "string|nil",
             .object => "any",
-            .any => "{type: string, value: any}",
             .void => "nil",
         }),
         .named => |n| {

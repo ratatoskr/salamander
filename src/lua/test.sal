@@ -26,10 +26,8 @@ trait Counter {
     void drop();
 }
 
-// Takes a value of any type
+// Grows shapes
 trait Scale {
-    // A Vec2's x, or -1 for anything else
-    f32 weigh(any value);
     // Twice as big, the same kind
     Shape grow(Shape s);
 }

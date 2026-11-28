@@ -14,7 +14,7 @@ Pre-release. Expect breaking changes.
 - Generates Zig, C, C++20, Rust and C# (JIT or NativeAOT), each with idiomatic types over a shared ABI.
 - JavaScript (QuickJS-ng) and Lua 5.5 scripts call and implement traits, with TypeScript and LuaLS typings.
 - Trait objects that cross DLLs and languages, checked by hash, and stop when their owner goes.
-- The same JSON of values in every language, and `any` parameters that carry a value's type.
+- One JSON form for values in every language.
 - Describes existing code too, like a game's structs, vtables and functions, with calls and detours for signatures known only at runtime.
 - Hosts .NET 10+ through hostfxr.
 - JSON of a whole schema for docs and tools, and in-place `.sal` editing.
@@ -92,7 +92,7 @@ Every language writes a value's JSON the same way:
 - `blob` is base64.
 - 64-bit integers past ±2^53 are strings, and NaN and infinities are `"NaN"`, `"Infinity"` and `"-Infinity"`.
 
-Untagged unions, pointers and objects have no JSON. Reading ignores unknown fields and keeps defaults for missing ones. Zig has `rt.json`; other languages use the host's `toJson` and `fromJson`.
+Untagged unions, pointers and objects have no JSON. Reading ignores unknown fields and keeps defaults for missing ones. Zig has it as `rt.json`.
 
 ## Tagged unions
 
@@ -107,16 +107,6 @@ union Shape : ShapeKind {
 ```
 
 Each enum value needs a member, with `void` for one that holds nothing. On the wire it's `tag`, then a `payload` union. Zig gets a `union(enum)`, and scripts see `{ circle: 2 }`.
-
-## Any
-
-```
-trait Saves {
-    void save(string path, any value);
-}
-```
-
-An `any` is a value borrowed for the call, with its `TypeInfo` from `core.sal`: its fields, layout and a hash. Every language makes one from a generated type, and gets the value back only if the hash matches. For example, Zig has `rt.Any.from` and `any.lift`, C++ has `sal::Any::of` and `any.as<T>()`, and scripts use `any("Vec3", v)`.
 
 ## Building
 

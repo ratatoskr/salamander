@@ -75,8 +75,6 @@ trait Walker {
     u32 walk(Visitor v);
     Handle* handle();
     object any();
-    // How many bytes a value's JSON takes
-    u32 measure(any value);
 }
 
 trait Transform {

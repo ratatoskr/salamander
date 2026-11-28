@@ -113,8 +113,6 @@ pub const Prim = enum {
     blob,
     /// C's `const char*`, UTF-8 up to a zero or null. Borrowed for the call.
     cstring,
-    /// A value with its `core.TypeInfo`, for code that takes any type. Only a parameter, borrowed for the call.
-    any,
 
     pub fn size(self: Prim, pointer_size: u8) usize {
         return switch (self) {
@@ -123,14 +121,14 @@ pub const Prim = enum {
             .u32, .i32, .f32 => 4,
             .u64, .i64, .f64 => 8,
             .usize, .isize, .cstring => pointer_size,
-            .string, .object, .blob, .any => 2 * @as(usize, pointer_size),
+            .string, .object, .blob => 2 * @as(usize, pointer_size),
             .void => 0,
         };
     }
 
     pub fn alignment(self: Prim, pointer_size: u8) usize {
         return switch (self) {
-            .string, .object, .blob, .any => pointer_size,
+            .string, .object, .blob => pointer_size,
             .void => 1,
             else => self.size(pointer_size),
         };
