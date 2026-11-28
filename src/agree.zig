@@ -271,7 +271,6 @@ test "C++ and Rust read tagged unions only as their tag says" {
     try testing.expectEqual(2.5, try from_rust.call("rs_shape", Fn(.{}, f32), .{}));
 }
 
-
 test "C++ calls through Zig's tables" {
     var player: gen.Player = std.mem.zeroes(gen.Player);
     const vt: *const anyopaque = &vtable;
@@ -444,7 +443,6 @@ test "Rust reads bitfields like Zig" {
     flags.job = .thief;
     try testing.expectEqual(@as(u32, @bitCast(flags)), try from_rust.call("rs_flags_with_job", Fn(.{ u32, u8 }, u32), .{ bits, @backingInt(gen.Job.thief) }));
 }
-
 
 test "Rust provides through the host, keeps, awaits and converts to bases" {
     try testing.expect(try from_rust.call("rs_init", Fn(.{rt.Host}, bool), .{rt.host()}));
