@@ -571,7 +571,8 @@ pub fn jsonFile(dep: *std.Build.Dependency, options: JsonOptions) std.Build.Lazy
 }
 
 /// Each `.sal` is an input too, since a directory argument doesn't rerun when its contents change.
-/// The build script lists the folder, so it reruns when a file's added or removed.
+/// The build script lists the folder, and every folder in it, so it reruns when a file's added or
+/// removed anywhere under it: a folder's metadata only changes for what's directly in it.
 fn trackSal(run: *std.Build.Step.Run, folder: std.Build.LazyPath) void {
     if (folder == .cwd_relative) return trackSalAt(run, folder.cwd_relative);
     const owner, const sub_path = switch (folder) {
@@ -587,8 +588,10 @@ fn trackSal(run: *std.Build.Step.Run, folder: std.Build.LazyPath) void {
     var walker = dir.walk(owner.allocator) catch return;
     defer walker.deinit(io);
     while (walker.next(io) catch return) |entry| {
+        const path = owner.pathJoin(&.{ sub_path, entry.path });
+        if (entry.kind == .directory) owner.dependOnDirectoryMetadata(.{ .src_path = .{ .owner = owner, .sub_path = path } });
         if (entry.kind != .file or !std.mem.endsWith(u8, entry.basename, ".sal")) continue;
-        run.addFileInput(.{ .src_path = .{ .owner = owner, .sub_path = owner.pathJoin(&.{ sub_path, entry.path }) } });
+        run.addFileInput(.{ .src_path = .{ .owner = owner, .sub_path = path } });
     }
 }
 
@@ -601,8 +604,10 @@ fn trackSalAt(run: *std.Build.Step.Run, path: []const u8) void {
     var walker = dir.walk(b.allocator) catch return;
     defer walker.deinit(io);
     while (walker.next(io) catch return) |entry| {
+        const at = b.pathJoin(&.{ path, entry.path });
+        if (entry.kind == .directory) b.dependOnDirectoryMetadata(.{ .cwd_relative = at });
         if (entry.kind != .file or !std.mem.endsWith(u8, entry.basename, ".sal")) continue;
-        run.addFileInput(.{ .cwd_relative = b.pathJoin(&.{ path, entry.path }) });
+        run.addFileInput(.{ .cwd_relative = at });
     }
 }
 
