@@ -571,8 +571,7 @@ pub fn jsonFile(dep: *std.Build.Dependency, options: JsonOptions) std.Build.Lazy
 }
 
 /// Each `.sal` is an input too, since a directory argument doesn't rerun when its contents change.
-/// The build script lists the folder, and every folder in it, so it reruns when a file's added or
-/// removed anywhere under it: a folder's metadata only changes for what's directly in it.
+/// Tracks the folder and every one under it, as a folder's metadata only changes for what's directly in it.
 fn trackSal(run: *std.Build.Step.Run, folder: std.Build.LazyPath) void {
     if (folder == .cwd_relative) return trackSalAt(run, folder.cwd_relative);
     const owner, const sub_path = switch (folder) {
