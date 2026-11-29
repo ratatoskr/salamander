@@ -46,19 +46,36 @@ pub fn Found(comptime name: []const u8) type {
     return struct {
         var found: std.atomic.Value(usize) = .init(0);
         var failure: std.atomic.Value(@TypeOf(@intFromError(error.NotFound))) = .init(0);
+        var looking: std.atomic.Value(bool) = .init(false);
 
         pub fn get() anyerror!usize {
-            const have = found.load(.acquire);
-            if (have != 0) return have;
-            const failed = failure.load(.acquire);
-            if (failed != 0) return @errorFromInt(failed);
-            // Two threads might both look, but they find the same thing
+            if (known()) |r| return r;
+            // One thread looks, so it's found and logged once, and the rest wait for it
+            if (looking.swap(true, .acq_rel)) {
+                while (true) {
+                    if (known()) |r| return r;
+                    std.Thread.yield() catch std.atomic.spinLoopHint();
+                }
+            }
             const at = address(name) catch |err| {
                 failure.store(@intFromError(err), .release);
                 return err;
             };
+            // 0 would look unknown and leave the others waiting
+            if (at == 0) {
+                failure.store(@intFromError(error.NotFound), .release);
+                return error.NotFound;
+            }
             found.store(at, .release);
             return at;
+        }
+
+        fn known() ?anyerror!usize {
+            const have = found.load(.acquire);
+            if (have != 0) return have;
+            const failed = failure.load(.acquire);
+            if (failed != 0) return @errorFromInt(failed);
+            return null;
         }
     };
 }
