@@ -669,6 +669,32 @@ const Gen = struct {
         try g.print("\n/// <summary>The games family {s} covers.</summary>\npublic enum {s}\n{{\n", .{ f.name, try g.leaf(full) });
         for (f.games) |game| try g.print("    {s},\n", .{game.name});
         try g.print("}}\n{s}", .{close});
+        // C# can't write code once over each game's types, so it picks a game's code by the enum
+        const name = try g.leaf(full);
+        close = try g.open(try g.fmt("{s}Games", .{full}));
+        try g.print(
+            \\
+            \\/// <summary>{s}'s games by their schema, like wraith.json's, to switch on.</summary>
+            \\public static class {s}Games
+            \\{{
+            \\    /// <summary>The game whose schema is <paramref name="schema"/>, like "{s}".</summary>
+            \\    public static {s}? Of(string schema) => System.Enum.TryParse<{s}>(schema, out var game) && game.ToString() == schema ? game : null;
+            \\
+            \\    /// <summary>The pointer size it's only built for, if just one.</summary>
+            \\    public static int? PointerSize({s} game) => game switch
+            \\    {{
+            \\
+        , .{ f.name, name, f.games[0].name, name, name, name });
+        for (f.games) |game| if (game.pointer_size) |size| try g.print("        {s}.{s} => {d},\n", .{ name, game.name, size });
+        try g.print(
+            \\        _ => null,
+            \\    }};
+            \\
+            \\    /// <summary>Whether this build has its types, which a game for the other pointer size's hasn't.</summary>
+            \\    public static bool Built({s} game) => PointerSize(game) is not {{ }} size || size == System.IntPtr.Size;
+            \\}}
+            \\{s}
+        , .{ name, close });
         const has = try lang.familyHas(g.a, f);
         var buf: [256]u8 = undefined;
         for (f.games, 0..) |game, i| {
@@ -1934,4 +1960,27 @@ test "Names give what the writer declares" {
         .static = "static G.Player* Instance()",
         .constant = "const uint GMaxPlayers",
     });
+}
+
+test "a family's games, to switch on" {
+    var diag: Schema.Diagnostic = .{};
+    var parsed = try salamander_schema.parse(std.testing.allocator,
+        \\family F { Old [X86], Kai }
+        \\struct Camera { f32 fov; }
+    , .{ .pointer_size = 8 }, &diag);
+    defer parsed.deinit();
+    var out: std.Io.Writer.Allocating = .init(std.testing.allocator);
+    defer out.deinit();
+    try write(std.testing.allocator, parsed.schema, &out.writer, .{}, &diag);
+    const text = out.written();
+    for ([_][]const u8{
+        "public enum F\n{\n    Old,\n    Kai,\n}",
+        "public static class FGames",
+        "public static F? Of(string schema) => System.Enum.TryParse<F>(schema, out var game) && game.ToString() == schema ? game : null;",
+        "F.Old => 4,",
+        "public static class Has",
+    }) |part| if (std.mem.indexOf(u8, text, part) == null) {
+        std.debug.print("missing:\n{s}\n\nin:\n{s}\n", .{ part, text });
+        return error.TestUnexpectedResult;
+    };
 }

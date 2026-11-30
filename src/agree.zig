@@ -477,11 +477,12 @@ const FakeGame = struct {
     var answer: u32 = 42;
     var table: [3]usize = .{ 0, 0, 0 };
 
-    fn heal(self: *gen.Player, amount: f32) callconv(rt.callingConvention(.c)) f32 {
+    // A game's methods, thiscall on x86 like test.sal says by default
+    fn heal(self: *gen.Player, amount: f32) callconv(rt.callingConvention(.thiscall)) f32 {
         self.health += amount;
         return self.health;
     }
-    fn attack(self: *gen.Player, times: u32) callconv(rt.callingConvention(.c)) u32 {
+    fn attack(self: *gen.Player, times: u32) callconv(rt.callingConvention(.thiscall)) u32 {
         return @as(u32, @intFromFloat(self.health)) * times;
     }
     fn total(n: u32) callconv(rt.callingConvention(.c)) i32 {
@@ -711,4 +712,13 @@ test "a family's games each have their types, and has checks names against them 
 fn minimapSize(comptime G: type) usize {
     if (G.has(.Minimap, null)) return @sizeOf(G.Minimap);
     return 0;
+}
+
+test "a family's C and C++ write code once for every game" {
+    const C = struct {
+        extern fn c_family_kuro_fov() usize;
+        extern fn cpp_family_minimap() usize;
+    };
+    try testing.expectEqual(0x20, C.c_family_kuro_fov());
+    try testing.expectEqual(4, C.cpp_family_minimap());
 }

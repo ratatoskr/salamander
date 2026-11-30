@@ -576,8 +576,43 @@ const Gen = struct {
         try g.print("\n/// The games family {s} covers.\n{s}#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]\npub enum {s} {{\n", .{ f.name, caseAllow(sc.leaf), sc.leaf });
         for (f.games) |game| try g.print("    {s},\n", .{game.name});
         try g.print("}}\n", .{});
-        const has = try lang.familyHas(g.a, f);
         var buf: [256]u8 = undefined;
+        try g.print("\nimpl {s} {{\n    /// The game whose schema is `schema`, like wraith.json's, as in `\"{s}\"`.\n    pub fn of(schema: &str) -> Option<Self> {{\n        match schema {{\n", .{ sc.leaf, f.games[0].name });
+        for (f.games) |game| try g.print("            \"{s}\" => Some(Self::{s}),\n", .{ game.name, game.name });
+        try g.print("            _ => None,\n        }}\n    }}\n\n    /// The pointer size it's only built for, if just one.\n    pub fn pointer_size(self) -> Option<u8> {{\n        match self {{\n", .{});
+        for (f.games) |game| if (game.pointer_size) |size| try g.print("            Self::{s} => Some({d}),\n", .{ game.name, size });
+        try g.print("            #[allow(unreachable_patterns)]\n            _ => None,\n        }}\n    }}\n}}\n", .{});
+        // Code written once for each game: the body with `$g` as the game's module, like Zig's comptime.
+        // Rust checks both sides of an `if`, so each game's `if_has!` leaves out what it hasn't got
+        const has = try lang.familyHas(g.a, f);
+        const mac = try g.fmt("{s}_with_game", .{try lang.snake(g.a, f.name)});
+        try g.print(
+            \\
+            \\/// Runs `$body` for the game `$schema` names, like `"{s}"`, with `$g` as its module and
+            \\/// `if_has!(Minimap => {{ .. }})` keeping what only some games have, which won't compile for a name
+            \\/// none has. `$root` is where the schema's included, with `#[macro_use]`:
+            \\///     {s}!(crate::schema, game, G => G::Camera::default())
+            \\/// None for a game this build hasn't got.
+            \\macro_rules! {s} {{
+            \\    ($($root:ident)::+, $schema:expr, $g:ident => $body:expr) => {{
+            \\        {s}!(@go ($) $($root)::+, $schema, $g => $body)
+            \\    }};
+            \\    (@go ($d:tt) $($root:ident)::+, $schema:expr, $g:ident => $body:expr) => {{
+            \\        match $schema {{
+            \\
+        , .{ f.games[0].name, mac, mac, mac });
+        for (f.games, 0..) |game, i| if (Schema.Family.builds(game, g.s.pointer_size)) {
+            try g.print("            \"{s}\" => {{\n                #[allow(unused_imports)]\n                use $($root)::+::{s} as $g;\n                #[allow(unused_macros)]\n                macro_rules! if_has {{\n", .{ game.name, try g.modPath(f.namespaceOf(&buf, game)) });
+            for (has) |h| {
+                if (h.in[i]) {
+                    try g.print("                    ({s} => $d b:block) => {{ $d b }};\n                    ({s} => $d b:block else $d e:block) => {{ $d b }};\n", .{ h.key, h.key });
+                } else {
+                    try g.print("                    ({s} => $d b:block) => {{ () }};\n                    ({s} => $d b:block else $d e:block) => {{ $d e }};\n", .{ h.key, h.key });
+                }
+            }
+            try g.print("                }}\n                Some($body)\n            }}\n", .{});
+        };
+        try g.print("            _ => None,\n        }}\n    }};\n}}\n", .{});
         for (f.games, 0..) |game, i| {
             _ = try g.enterFor(try g.fmt("{s}.has.x", .{f.namespaceOf(&buf, game)}));
             for (has) |h| try g.print("#[allow(non_upper_case_globals)]\npub const {s}: bool = {s};\n", .{ h.key, if (h.in[i]) "true" else "false" });
@@ -1368,4 +1403,21 @@ test "a field that can't have its alignment packs the struct only as far as it n
         "align_of::<Info>() == 4",
         "align_of::<Outer>() == 4",
     });
+}
+
+test "a family's games each get a module, and a macro writes code once for each" {
+    const text = try writeFor("family F { Old [X86], Kai, Kuro } struct Camera { f32 fov; } [Only(Kuro)] struct Minimap { u32 zoom; }", .{});
+    defer std.testing.allocator.free(text);
+    try expectParts(text, &.{
+        "pub enum F {\n    Old,\n    Kai,\n    Kuro,\n}",
+        "\"Kuro\" => Some(Self::Kuro),",
+        "Self::Old => Some(4),",
+        "macro_rules! f_with_game {",
+        "use $($root)::+::kai as $g;",
+        "(Minimap => $d b:block) => { () };",
+        "(Minimap => $d b:block) => { $d b };",
+        "pub mod has {",
+    });
+    // Old's only in x86 builds
+    try std.testing.expect(std.mem.indexOf(u8, text, "::old as $g") == null);
 }

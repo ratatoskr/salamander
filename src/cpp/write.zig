@@ -441,6 +441,29 @@ const Gen = struct {
             const leaf = try g.enterFor(try g.fmt("{s}.has.{s}", .{ f.namespaceOf(&buf, game), h.key }));
             try g.print("inline constexpr bool {s} = {s};\n", .{ leaf, if (h.in[i]) "true" else "false" });
         };
+        // Each game's types as one type, since a namespace can't be a template's argument
+        var built: std.ArrayList([]const u8) = .empty;
+        for (f.games, 0..) |game, i| {
+            if (!Schema.Family.builds(game, g.s.pointer_size)) continue;
+            const ns = try g.a.dupe(u8, f.namespaceOf(&buf, game));
+            const leaf = try g.enterFor(try g.fmt("{s}.types", .{ns}));
+            try built.append(g.a, try g.qual(try g.fmt("{s}.types", .{ns})));
+            try g.print("\n// {s}'s types and what it has, for code written once for each of {s}'s games\nstruct {s} {{\n", .{ game.name, f.name, leaf });
+            try g.print("    static constexpr {s} id = {s}::{s};\n    static constexpr std::string_view name = \"{s}\";\n", .{ try g.qual(full), try g.qual(full), game.name, game.name });
+            for (g.s.types) |t| {
+                if (t.nested or !std.mem.eql(u8, t.name[0 .. Schema.namespaceEnd(t.name) orelse 0], ns)) continue;
+                try g.print("    using {s} = {s};\n", .{ try g.ident(lang.leafOf(t.name)), try g.qual(t.name) });
+            }
+            try g.print("    struct has {{\n", .{});
+            for (has) |h| try g.print("        static constexpr bool {s} = {s};\n", .{ h.key, if (h.in[i]) "true" else "false" });
+            try g.print("    }};\n}};\n", .{});
+        }
+        _ = try g.enterFor(full);
+        try g.print("\n// {s}'s games this build has, see wraith::MultiGame\nusing {s}_games = ::sal::TypeList<", .{ f.name, e });
+        for (built.items, 0..) |q, i| try g.print("{s}{s}", .{ if (i > 0) ", " else "", q });
+        try g.print(">;\n// Each of its games, with the pointer size it's only built for, else 0\ninline constexpr ::sal::FamilyGame {s}_all[] = {{", .{e});
+        for (f.games, 0..) |game, i| try g.print("{s}{{\"{s}\", {d}}}", .{ if (i > 0) ", " else " ", game.name, game.pointer_size orelse 0 });
+        try g.print(" }};\n", .{});
     }
 
     fn intLiteral(g: *Gen, value: i128, unsigned: bool) Error![]const u8 {

@@ -476,7 +476,7 @@ test "scripts name the trait a script object implements, to hand it over as any 
 
 test "scripts type and call game functions by their declared names" {
     const game =
-        \\struct Adder { usize vt; [Virtual(0)] i32 add(i32 b); }
+        \\struct Adder { usize vt; [Virtual(0), Cdecl] i32 add(i32 b); }
     ;
     const address = @intFromPtr(&addSelf);
     const js = try std.fmt.allocPrint(testing.allocator,
@@ -521,14 +521,14 @@ test "scripts type and call game functions by their declared names" {
 const Game = struct {
     const schema =
         \\enum Mode : u8 { off, on = 4 }
-        \\struct Entity { usize vt; [Virtual(1)] void bump(); }
+        \\struct Entity { usize vt; [Virtual(1), Cdecl] void bump(); }
         \\struct GameManager : Entity {
         \\    f32 health;
         \\    u32 level;
         \\    GameManager* other;
         \\    utf8[8] name;
         \\    u8 flags { bool paused; u8 speed : 3; }
-        \\    [test.Sig("90")] i32 hello(i32 n);
+        \\    [test.Sig("90"), Cdecl] i32 hello(i32 n);
         \\    [test.Sig("90")] static GameManager* instance;
         \\}
         \\[test.Sig("90")] static u32 frames;

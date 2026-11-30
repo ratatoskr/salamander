@@ -206,6 +206,16 @@ private:
     uint32_t code_;
 };
 
+// Types as a list, like a family's games
+template <class... T>
+struct TypeList {};
+
+// One of a schema family's games, by name, and the pointer size it's only built for, else 0
+struct FamilyGame {
+    std::string_view name;
+    unsigned pointer_size;
+};
+
 // Finds code a schema declares, like a game's functions and globals
 namespace declared {
 

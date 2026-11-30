@@ -157,6 +157,11 @@ pub fn build(b: *std.Build) void {
     // And C's view of the same schema has to match both
     agree.addIncludePath(cHeadersWith(b, gen, base_headers, .{ .source = b.path("src/schema/test.sal"), .target = target, .name = "test_schema.h" }));
     agree.addCSourceFile(.{ .file = b.path("src/c/test.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
+    // And a family's, in both
+    agree.addIncludePath(cHeadersWith(b, gen, base_headers, .{ .source = b.path("src/zig/family.sal"), .target = target, .name = "family_schema.h" }));
+    agree.addCSourceFile(.{ .file = b.path("src/c/family_test.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
+    agree.addIncludePath(cppHeadersWith(b, gen, base_cpp, .{ .source = b.path("src/zig/family.sal"), .target = target, .name = "family_schema.hpp" }));
+    agree.addCSourceFile(.{ .file = b.path("src/cpp/family_test.cpp"), .flags = &.{ "-std=c++20", "-Wall", "-Wextra", "-Werror", "-Wno-unused-command-line-argument" } });
     // And C++'s
     agree.addIncludePath(cppHeadersWith(b, gen, base_cpp, .{ .source = b.path("src/schema/test.sal"), .target = target, .name = "test_schema.hpp" }));
     // Zig says -nostdinc++ without its libc++, which MSVC's headers make unused

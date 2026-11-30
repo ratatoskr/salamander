@@ -349,6 +349,12 @@ const Gen = struct {
             for (has, 0..) |h, j| try g.print("{s}{s} = {d}", .{ if (j > 0) ", " else " ", try g.name(try g.fmt("{s}.has_{s}", .{ f.namespaceOf(&buf, game), h.key })), @intFromBool(h.in[i]) });
             try g.print(" }};\n", .{});
         }
+        // X-macros, for code written once for each game: `X(Cs3)` pastes into `Cs3_Camera`
+        try g.print("/* {s}'s games this build has, as X(prefix), like X(Cs3) for Cs3_Camera */\n#define {s}_EACH_GAME(X)", .{ f.name, e });
+        for (f.games) |game| if (Schema.Family.builds(game, g.s.pointer_size)) try g.print(" X({s})", .{try g.name(f.namespaceOf(&buf, game))});
+        try g.print("\n/* Each of its games, with the pointer size it's only built for, else 0 */\n#define {s}_EACH_ALL(X)", .{e});
+        for (f.games) |game| try g.print(" X({s}, {d})", .{ game.name, game.pointer_size orelse 0 });
+        try g.print("\n", .{});
     }
 
     /// Existing code the schema declares: each one's full name, and a pointer type for functions, `self` first for methods.

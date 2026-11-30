@@ -13,7 +13,12 @@ static_assert(static_cast<uint32_t>(LoadError::Corrupt) == 7);
 static_assert(static_cast<uint32_t>(LoadError::Gone) == sal::gone);
 static_assert(Flags{0}.with_level(0x5a).level() == 0x5a);
 static_assert(Player_heal_name == "Player.heal");
+// A game's method takes `this` in ecx on x86, like MSVC's
+#if defined(__i386__) || defined(_M_IX86)
+static_assert(std::is_same_v<Player_heal_fn, float(__attribute__((thiscall)) *)(Player *self, float amount)>);
+#else
 static_assert(std::is_same_v<Player_heal_fn, float (*)(Player *self, float amount)>);
+#endif
 static_assert(sizeof(Scene::Map_u32_Scene_NodePtr) == 4 * sizeof(void *));
 static_assert(std::is_aggregate_v<Freecam> && std::is_trivially_copyable_v<Freecam>);
 static_assert(Damageable::extends<Transform> && Damageable::extends<Named> && !Freecam::extends<Transform>);
