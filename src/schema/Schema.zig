@@ -15,6 +15,8 @@ constants: []const Constant = &.{},
 functions: []const Method = &.{},
 /// Existing code's globals, found the same way.
 statics: []const Static = &.{},
+/// From `family Ed8 { Cs1 [X86], Cs3 }`: games whose schemas are written once, each in its own namespace.
+families: []const Family = &.{},
 /// Indices of the first `type_order.len` types sorted by name, for `findType`. Later ones are searched one by one.
 type_order: []const u32 = &.{},
 
@@ -352,6 +354,37 @@ pub const Tagged = struct {
 
 /// What a tagged union's payload union is called, nested in it, apart from its field so C# can have both.
 pub const payload_name = "Members";
+
+/// Games that share one schema. Each gets the family's declarations in its own namespace, with its own values.
+pub const Family = struct {
+    name: []const u8,
+    /// Where its games' namespaces are, empty at the top.
+    namespace: []const u8 = "",
+    games: []const Game,
+    at: Pos = 0,
+
+    pub const Game = struct {
+        name: []const u8,
+        /// From `[X86]` or `[X64]`. Null is either.
+        pointer_size: ?u8 = null,
+        /// What it declares, like `Camera` or `spawn`, even in builds for the other pointer size.
+        names: []const []const u8 = &.{},
+        /// Its structs' members, like `Camera.fov`.
+        members: []const []const u8 = &.{},
+        at: Pos = 0,
+    };
+
+    /// A game's namespace, like `Cs3`. In `buf`.
+    pub fn namespaceOf(f: Family, buf: []u8, game: Game) []const u8 {
+        if (f.namespace.len == 0) return game.name;
+        return std.fmt.bufPrint(buf, "{s}.{s}", .{ f.namespace, game.name }) catch game.name;
+    }
+
+    /// Whether this build has the game, by pointer size.
+    pub fn builds(game: Game, pointer_size: u8) bool {
+        return game.pointer_size == null or game.pointer_size.? == pointer_size;
+    }
+};
 
 /// A global in existing code, like `[Sig("..")] static Player* player;`, found by a tool's annotations.
 pub const Static = struct {
@@ -730,6 +763,21 @@ pub fn findTrait(s: Schema, name: []const u8) ?*const Trait {
 
 pub fn findConstant(s: Schema, name: []const u8) ?*const Constant {
     for (s.constants) |*c| if (std.mem.eql(u8, c.name, name)) return c;
+    return null;
+}
+
+pub fn findFamily(s: Schema, name: []const u8) ?*const Family {
+    for (s.families) |*f| if (std.mem.eql(u8, f.name, name)) return f;
+    return null;
+}
+
+/// The family and game whose namespace `name` is in, like `Cs3.Camera`'s.
+pub fn gameOf(s: Schema, name: []const u8) ?struct { family: *const Family, game: *const Family.Game } {
+    var buf: [256]u8 = undefined;
+    for (s.families) |*f| for (f.games) |*g| {
+        const ns = f.namespaceOf(&buf, g.*);
+        if (name.len > ns.len and std.mem.startsWith(u8, name, ns) and name[ns.len] == '.') return .{ .family = f, .game = g };
+    };
     return null;
 }
 

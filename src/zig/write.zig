@@ -172,8 +172,27 @@ const Gen = struct {
             if (g.isRecord(sub) or contains(subs.items, sub)) continue;
             try subs.append(g.a, sub);
         }
+        // A family's games each have a namespace, even an empty one
+        for (g.s.families) |f| for (f.games) |game| {
+            if (!Schema.Family.builds(game, g.s.pointer_size)) continue;
+            const ns = try g.gameNamespace(f, game);
+            if (!std.mem.eql(u8, ns[0 .. lastDot(ns) orelse 0], path) or contains(subs.items, ns)) continue;
+            try subs.append(g.a, ns);
+        };
         const inner = try std.fmt.allocPrint(g.a, "{s}    ", .{indent});
         if (path.len > 0 and !g.isRecord(path)) try g.namespaceCode(path, indent);
+        if (g.s.gameOf(try std.fmt.allocPrint(g.a, "{s}.x", .{path}))) |found| if (std.mem.eql(u8, try g.gameNamespace(found.family.*, found.game.*), path)) {
+            if (names) |list| for ([_][]const u8{ "family", "game", "has" }) |n| try g.claim(list, path, n);
+            try w.print(
+                \\{s}pub const family = generated.{f};
+                \\{s}pub const game: generated.{f}.Game = .{f};
+                \\{s}/// Whether this game has `decl`, or its `member` unless that's null. Names no game has don't compile.
+                \\{s}pub inline fn has(comptime decl: @TypeOf(.enum_literal), comptime member: anytype) bool {{
+                \\{s}    return comptime generated.{f}.has(.{f}, decl, member);
+                \\{s}}}
+                \\
+            , .{ indent, id(found.family.name), indent, id(found.family.name), id(found.game.name), indent, indent, indent, id(found.family.name), id(found.game.name), indent });
+        };
         for (subs.items) |sub| {
             const seg = sub[if (lastDot(sub)) |d| d + 1 else 0..];
             if (names) |list| try g.claim(list, path, seg);
@@ -181,6 +200,62 @@ const Gen = struct {
             try g.namespaceMembers(sub, inner, null);
             try w.print("{s}}};\n", .{indent});
         }
+    }
+
+    fn gameNamespace(g: *Gen, f: Schema.Family, game: Schema.Family.Game) Error![]const u8 {
+        var buf: [256]u8 = undefined;
+        return g.a.dupe(u8, f.namespaceOf(&buf, game));
+    }
+
+    /// A family's games, each one's namespace in this build, and `has`, which checks a name against them all.
+    fn familyDef(g: *Gen, f: Schema.Family) Error!void {
+        const w = g.w;
+        try w.print("\n/// The games family {s} covers.\npub const {f} = struct {{\n    pub const Game = enum {{", .{ f.name, id(f.name) });
+        for (f.games, 0..) |game, i| try w.print("{s}{f}", .{ if (i > 0) ", " else " ", id(game.name) });
+        try w.writeAll(" };\n    /// Each game's pointer size, null for either.\n    pub const pointer_sizes = [_]?u8{");
+        for (f.games, 0..) |game, i| {
+            try w.writeAll(if (i > 0) ", " else " ");
+            if (game.pointer_size) |size| try w.print("{d}", .{size}) else try w.writeAll("null");
+        }
+        try w.writeAll(" };\n\n    /// A game's namespace, or void in a build for the other pointer size.\n    pub fn Of(comptime game: Game) type {\n        return switch (game) {\n");
+        for (f.games) |game| {
+            if (Schema.Family.builds(game, g.s.pointer_size)) {
+                const ns = try g.gameNamespace(f, game);
+                try w.print("            .{f} => generated.{s},\n", .{ id(game.name), ns });
+            } else try w.print("            .{f} => void,\n", .{id(game.name)});
+        }
+        try w.writeAll("        };\n    }\n\n");
+        for ([_][]const u8{ "names", "members" }) |which| {
+            try w.print("    const {s} = [_][]const []const u8{{\n", .{which});
+            for (f.games) |game| {
+                try w.writeAll("        &.{");
+                const list = if (which[0] == 'n') game.names else game.members;
+                for (list, 0..) |n, i| try w.print("{s}\"{s}\"", .{ if (i > 0) ", " else " ", n });
+                try w.writeAll(if (list.len > 0) " },\n" else "},\n");
+            }
+            try w.writeAll("    };\n");
+        }
+        try w.print(
+            \\
+            \\    /// Whether `game` has `decl`, or its `member` unless that's null. Names no game has don't compile.
+            \\    pub inline fn has(comptime game: Game, comptime decl: @TypeOf(.enum_literal), comptime member: anytype) bool {{
+            \\        return comptime blk: {{
+            \\            @setEvalBranchQuota(1_000_000);
+            \\            const whole = @TypeOf(member) == @TypeOf(null);
+            \\            const full = if (whole) @tagName(decl) else @tagName(decl) ++ "." ++ @tagName(member);
+            \\            const lists = if (whole) &names else &members;
+            \\            var anywhere = false;
+            \\            for (lists, 0..) |list, i| for (list) |n| if (std.mem.eql(u8, n, full)) {{
+            \\                if (i == @intFromEnum(game)) break :blk true;
+            \\                anywhere = true;
+            \\            }};
+            \\            if (!anywhere) @compileError("no game in {s} has " ++ full);
+            \\            break :blk false;
+            \\        }};
+            \\    }}
+            \\}};
+            \\
+        , .{f.name});
     }
 
     fn isLifted(g: *const Gen, n: []const u8) bool {
@@ -312,6 +387,7 @@ const Gen = struct {
         if (hasGameCode(s)) try g.claim(&g.top, "", "resolve");
         try g.claim(&g.top, "", "raw");
         try g.claim(&g.top, "", "generated");
+        for (s.families) |f| try g.claim(&g.top, "", f.name);
         try g.findMembers();
         try g.findLifted();
 
@@ -352,7 +428,8 @@ const Gen = struct {
         if (s.impls.len > 0) try g.impls();
         try g.globals();
         if (g.finds.items.len > 0) try g.resolveFn();
-        if (g.members.items.len > 0) {
+        for (s.families) |f| try g.familyDef(f);
+        if (g.members.items.len > 0 or s.families.len > 0) {
             try g.w.writeAll("\n// Namespaces, with what's in them\n");
             try g.namespaceMembers("", "", null);
         }

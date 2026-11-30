@@ -636,3 +636,136 @@ test "a tagged union is its tag, then a union of what its members hold" {
     // Only what holds something is in the payload
     try testing.expectEqual(2, s.findType("Shape.Members").?.kind.@"union".fields.len);
 }
+
+const family_sal =
+    \\family Ed8 { Cs1 [X86], Cs3, Cs4 }
+    \\
+    \\struct Camera {
+    \\    [0x34, Cs3: 0x38, Cs4: 0x40]
+    \\    f32 fov;
+    \\
+    \\    // Only in the games listed
+    \\    [Cs3: 0x80, Cs4: 0x90]
+    \\    f32 goal_fov;
+    \\
+    \\    [wraith.Sig("E8 ?? ?? ?? ??", Rip), Cs1: wraith.Str("camera")]
+    \\    void apply(bool smoothed);
+    \\
+    \\    Party* party;
+    \\}
+    \\
+    \\[Only(Cs3, Cs4)]
+    \\struct Minimap {
+    \\    u32 zoom;
+    \\}
+    \\
+    \\[Size(0x10), Cs1: Size(0x8)]
+    \\struct Party {
+    \\    u8 slots;
+    \\}
+;
+
+const family_options: schema.Options = .{ .namespaces = &.{.{ .name = "wraith", .annotations = &.{ "Sig", "Str" }, .groups = &.{&.{ "Sig", "Str" }} }} };
+
+test "a family's games each get its declarations, with their own values" {
+    var options = family_options;
+    options.pointer_size = 8;
+    var parsed = try parseTest(family_sal, options);
+    defer parsed.deinit();
+    const s = parsed.schema;
+    try testing.expectEqual(0x38, offsetOf(s, "Cs3.Camera", "fov"));
+    try testing.expectEqual(0x40, offsetOf(s, "Cs4.Camera", "fov"));
+    try testing.expectEqual(0x90, offsetOf(s, "Cs4.Camera", "goal_fov"));
+    // Names resolve in the game's own namespace
+    try testing.expectEqualStrings("Cs4.Party", s.findField(s.findType("Cs4.Camera").?, "party").?.type.pointer.named);
+    try testing.expect(s.findType("Cs3.Minimap") != null);
+    // Cs1 is x86, so this build drops it
+    try testing.expect(s.findType("Cs1.Camera") == null);
+    try testing.expectEqual(Schema.Conv.c, s.findFunction("Cs3.Camera.apply").?.method.signature.conv);
+
+    const f = s.findFamily("Ed8").?;
+    try testing.expectEqual(3, f.games.len);
+    try testing.expectEqual(4, f.games[0].pointer_size.?);
+    // What a game has is kept even when this build drops it
+    const has = struct {
+        fn in(list: []const []const u8, n: []const u8) bool {
+            for (list) |x| if (std.mem.eql(u8, x, n)) return true;
+            return false;
+        }
+    };
+    try testing.expect(has.in(f.games[0].members, "Camera.fov"));
+    try testing.expect(!has.in(f.games[0].members, "Camera.goal_fov"));
+    try testing.expect(!has.in(f.games[0].names, "Minimap"));
+    try testing.expect(has.in(f.games[2].names, "Minimap"));
+    try testing.expect(has.in(f.games[2].members, "Camera.goal_fov"));
+    try testing.expectEqualStrings("Cs4", s.gameOf("Cs4.Camera").?.game.name);
+}
+
+test "a family's x86 games, and their methods taking this in ecx" {
+    var options = family_options;
+    options.pointer_size = 4;
+    var parsed = try parseTest(family_sal, options);
+    defer parsed.deinit();
+    const s = parsed.schema;
+    try testing.expectEqual(0x34, offsetOf(s, "Cs1.Camera", "fov"));
+    try testing.expect(s.findField(s.findType("Cs1.Camera").?, "goal_fov") == null);
+    try testing.expect(s.findType("Cs1.Minimap") == null);
+    try testing.expect(s.findType("Cs3.Camera") != null);
+    try testing.expectEqual(0x8, s.findType("Cs1.Party").?.size);
+    const apply = s.findFunction("Cs1.Camera.apply").?.method;
+    try testing.expectEqual(Schema.Conv.thiscall, apply.signature.conv);
+    // Cs1's own Str stands in for the family's Sig
+    try testing.expectEqual(1, apply.annotations.len);
+    try testing.expectEqualStrings("Str", apply.annotations[0].name);
+    try testing.expectEqualStrings("Sig", s.findFunction("Cs3.Camera.apply").?.method.annotations[0].name);
+}
+
+test "a family can be used from another file, and namespaces can be for one pointer size" {
+    const files = [_]schema.File{
+        .{ .name = "family.sal", .text = "family Trails { Kai, Kuro }" },
+        .{ .name = "camera.sal", .text = "family Trails;\nstruct Camera { [0x10, Kuro: 0x20] f32 fov; }" },
+        .{ .name = "old.sal", .text = "[X86] namespace Old;\nstruct Camera { f32 fov; [Virtual(1)] void apply(); [Virtual(2), Cdecl] void reset(); }" },
+    };
+    const text = try schema.bundle(testing.allocator, &files);
+    defer testing.allocator.free(text);
+    var parsed = try parseTest(text, .{ .pointer_size = 8 });
+    defer parsed.deinit();
+    try testing.expectEqual(0x20, offsetOf(parsed.schema, "Kuro.Camera", "fov"));
+    try testing.expect(parsed.schema.findType("Old.Camera") == null);
+    var x86 = try parseTest(text, .{ .pointer_size = 4 });
+    defer x86.deinit();
+    try testing.expectEqual(Schema.Conv.thiscall, x86.schema.findFunction("Old.Camera.apply").?.method.signature.conv);
+    try testing.expectEqual(Schema.Conv.cdecl, x86.schema.findFunction("Old.Camera.reset").?.method.signature.conv);
+}
+
+test "family mistakes name the game" {
+    const cases = [_]struct { []const u8, []const u8 }{
+        .{ "family F { A, B } struct S { [0x0] u32 x; [0x2, B: 0x4] u16 y; }", "A.S.y at 0x2 overlaps x" },
+        .{ "family F { A, B } struct S { [0x0] u32 x; [A: 0x4, B: 0x2] u16 y; }", "B.S.y at 0x2 overlaps x" },
+        .{ "family F { A, B } struct S { [C: 0x4] u32 x; }", "F has no game C" },
+        .{ "struct S { [A: 0x4] u32 x; }", "only go in a family" },
+        .{ "family F { A } family F { B }", "already a family F" },
+        .{ "family G;", "there's no family G" },
+        .{ "family F { A, A }", "F already has a game A" },
+        .{ "family F { A } namespace N;", "can't have namespaces in it" },
+        .{ "family F { A } struct S { [A: X86] u32 x; }", "goes in its family" },
+        .{ "family F { A, B } struct S { [A: 0x4, A: 0x8] u32 x; }", "there's already an offset" },
+        .{ "family F { A, B } [A] struct S { u32 x; }", "for only some games, write [Only(A)]" },
+        .{ "family F { A, B } [Only(C)] struct S { u32 x; }", "F has no game C" },
+        .{ "family F { A, B } [Only(A, A)] struct S { u32 x; }", "A is already listed" },
+        .{ "[Only(A)] struct S { u32 x; }", "[Only] lists a family's games, so it goes in a family" },
+    };
+    for (cases) |c| {
+        var diag: Schema.Diagnostic = .{};
+        if (schema.parse(testing.allocator, c[0], .{ .pointer_size = 8 }, &diag)) |p| {
+            var parsed = p;
+            parsed.deinit();
+            std.debug.print("parsed but expected: {s}\n", .{c[1]});
+            return error.TestUnexpectedResult;
+        } else |_| {}
+        if (std.mem.indexOf(u8, diag.message(), c[1]) == null) {
+            std.debug.print("expected '{s}', got '{s}'\n", .{ c[1], diag.message() });
+            return error.TestUnexpectedResult;
+        }
+    }
+}

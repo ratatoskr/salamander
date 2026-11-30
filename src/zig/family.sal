@@ -1,0 +1,18 @@
+// A family, for checking its generated games and `has`.
+family Trails { Old [X86], Kai, Kuro }
+
+struct Camera {
+    [0x10, Kuro: 0x20]
+    f32 fov;
+
+    [Kai: 0x40, Kuro: 0x80]
+    f32 goal_fov;
+
+    [Virtual(2)]
+    void apply();
+}
+
+[Only(Kuro)]
+struct Minimap {
+    u32 zoom;
+}

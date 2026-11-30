@@ -138,6 +138,17 @@ fn table(w: *Writer, s: Schema, source: []const u8, path: []const u8) Error!void
         try tableName(w, s, ns);
         try w.writeByte('\n');
     };
+    {
+        // What a family's game has, of what any game in its family has
+        var arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
+        defer arena.deinit();
+        const has = types.gameHas(arena.allocator(), s, path) catch return error.WriteFailed;
+        if (has.len > 0) {
+            try w.writeAll("---@field has {");
+            for (has, 0..) |x, i| try w.print("{s}{s}: {s}", .{ if (i > 0) ", " else " ", x[0], if (x[1]) "true" else "false" });
+            try w.writeAll(" }\n");
+        }
+    }
     try w.writeAll("local c = {}\n\n");
     if (h) |e| switch (e.what) {
         .type => |t| if (t.kind == .@"struct") {

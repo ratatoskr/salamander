@@ -730,6 +730,35 @@ test "scripts find what's in a namespace under it" {
     }
 }
 
+test "a family's games each have has, for what they have of what any of them has" {
+    const family =
+        \\family Trails { Kai, Kuro }
+        \\struct Camera { [0x10, Kuro: 0x20] f32 fov; [Kuro: 0x40] f32 goal_fov; }
+        \\[Only(Kuro)] struct Minimap { u32 zoom; }
+    ;
+    const sources = [_][]const u8{
+        "import { Kai, Kuro } from \"schema\"; globalThis.out = [Kai.has.Minimap, Kuro.has.Minimap, Kai.has.Camera_goal_fov, Kuro.has.Camera_goal_fov, Kai.has.Camera_fov].join(\" \");",
+        "local s = require(\"schema\"); out = table.concat({ tostring(s.Kai.has.Minimap), tostring(s.Kuro.has.Minimap), tostring(s.Kai.has.Camera_goal_fov), tostring(s.Kuro.has.Camera_goal_fov), tostring(s.Kai.has.Camera_fov) }, \" \")",
+    };
+    for (&cases, sources) |*case, text| {
+        var files: Files = .{ .case = case };
+        const s = try hosts.create(case.language, .{
+            .gpa = testing.allocator,
+            .resolver = .{ .ctx = &files, .resolve = Files.resolve, .read = Files.read },
+            .report = .{ .f = onReport },
+            .schema_options = .{ .any_namespace = true },
+        });
+        defer s.deinit();
+        _ = try s.schema(family);
+        s.run(text, "family") catch |e| {
+            std.debug.print("{t}: {s}\n", .{ case.language, s.lastError() });
+            return e;
+        };
+        var buf: [256]u8 = undefined;
+        try testing.expectEqualStrings("false true false true true", s.eval("out", &buf).value);
+    }
+}
+
 const App = struct {
     hello: *Hello,
 

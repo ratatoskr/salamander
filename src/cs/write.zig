@@ -634,6 +634,8 @@ const Gen = struct {
             try g.print("{s}", .{close});
         }
 
+        for (s.families) |f| try g.family(f);
+
         // What crosses
         try g.print("\nnamespace {s}\n{{\n", .{(try g.rawNs())["global::".len..]});
         for (s.types) |*t| if (!g.isBase(t.name) and g.kindOf(t.name) == .twin) try g.structDef(t, true);
@@ -658,6 +660,23 @@ const Gen = struct {
             try g.object(try g.bare(t.name), t.name, g.s.traitHash(t), ms, sigs, t.bases);
         }
         try g.print("}}\n", .{});
+    }
+
+    /// A family's games as an enum, and `Cs3.Has.Camera_fov` for each name any of them has, so a name none has doesn't compile.
+    fn family(g: *Gen, f: Schema.Family) Error!void {
+        const full = if (f.namespace.len > 0) try g.fmt("{s}.{s}", .{ f.namespace, f.name }) else f.name;
+        var close = try g.open(full);
+        try g.print("\n/// <summary>The games family {s} covers.</summary>\npublic enum {s}\n{{\n", .{ f.name, try g.leaf(full) });
+        for (f.games) |game| try g.print("    {s},\n", .{game.name});
+        try g.print("}}\n{s}", .{close});
+        const has = try lang.familyHas(g.a, f);
+        var buf: [256]u8 = undefined;
+        for (f.games, 0..) |game, i| {
+            close = try g.open(try g.fmt("{s}.Has", .{f.namespaceOf(&buf, game)}));
+            try g.print("\n/// <summary>What {s} has, of what any game in {s} has.</summary>\npublic static class Has\n{{\n", .{ game.name, f.name });
+            for (has) |h| try g.print("    public const bool {s} = {s};\n", .{ h.key, if (h.in[i]) "true" else "false" });
+            try g.print("}}\n{s}", .{close});
+        }
     }
 
     // What existing code declares, found through `Salamander.Declared`

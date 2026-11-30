@@ -151,6 +151,30 @@ pub fn unrooted(a: Allocator, text: []const u8) error{OutOfMemory}![]const u8 {
     return out.items;
 }
 
+// Families
+
+/// A name some game in a family has, like `Camera_fov` for `Camera.fov`, and which of its games have it.
+pub const Has = struct {
+    key: []const u8,
+    in: []const bool,
+};
+
+/// Every name any of `f`'s games has, declarations then members, each once.
+pub fn familyHas(a: Allocator, f: Schema.Family) error{OutOfMemory}![]const Has {
+    var out: std.ArrayList(Has) = .empty;
+    var seen: std.ArrayList([]const u8) = .empty;
+    for ([_]bool{ false, true }) |members| for (f.games) |game| for (if (members) game.members else game.names) |n| {
+        if (contains(seen.items, n)) continue;
+        try seen.append(a, n);
+        const in = try a.alloc(bool, f.games.len);
+        for (f.games, in) |other, *x| x.* = contains(if (members) other.members else other.names, n);
+        const key = try a.dupe(u8, n);
+        std.mem.replaceScalar(u8, key, '.', '_');
+        try out.append(a, .{ .key = key, .in = in });
+    };
+    return out.items;
+}
+
 // Names
 
 pub fn contains(list: []const []const u8, n: []const u8) bool {

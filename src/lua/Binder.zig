@@ -1086,6 +1086,26 @@ fn fillSchema(b: *Binder, l: *State, all: c_int, s: Schema) Error!void {
         try b.addressIn(l, lua.top(l), if (end) |e| v.name[e + 1 ..] else v.name, v.name);
         lua.pop(l, 1);
     }
+    // Each game's `has`, like `Cs3.has.Camera_fov`
+    for (s.families) |f| for (f.games) |game| {
+        if (!Schema.Family.builds(game, s.pointer_size)) continue;
+        var ns_buf: [128]u8 = undefined;
+        try b.pushTableIn(l, all, std.fmt.bufPrint(&buf, "{s}.has", .{f.namespaceOf(&ns_buf, game)}) catch continue);
+        const has = lua.top(l);
+        var key: [256]u8 = undefined;
+        for ([_]bool{ false, true }) |members| for (f.games) |other| for (if (members) other.members else other.names) |n| {
+            if (n.len > key.len) continue;
+            const k = key[0..n.len];
+            @memcpy(k, n);
+            std.mem.replaceScalar(u8, k, '.', '_');
+            const here = for (if (members) game.members else game.names) |x| {
+                if (std.mem.eql(u8, x, n)) break true;
+            } else false;
+            c.lua_pushboolean(l, @intFromBool(here));
+            lua.rawSet(l, has, k);
+        };
+        lua.pop(l, 1);
+    };
 }
 
 /// `addresses[leaf]()` on the table at `holder`, where `full` is, like Zig's and C#'s.

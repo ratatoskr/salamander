@@ -13,6 +13,8 @@ pub const Namespace = struct {
     name: []const u8,
     /// Null takes any name.
     annotations: ?[]const []const u8 = null,
+    /// Ones that stand in for each other, like `Sig` and `Str`, so a game's own replaces the family's.
+    groups: []const []const []const u8 = &.{},
 };
 
 /// A tool's annotation that marks a struct as a global, like `[Instance("..")] struct Player`. The
@@ -214,6 +216,8 @@ const Anns = struct {
     /// From `[X64]` or `[X86]`.
     pointer_size: ?u8 = null,
     extra: []const Schema.Annotation = &.{},
+    /// In a family, the game being read doesn't have it.
+    absent: bool = false,
 
     fn has(self: Anns, c: Core) bool {
         return self.at[@backingInt(c)] != null;
@@ -234,8 +238,18 @@ const Parser = struct {
     /// `ns` is the file's own from the options, not one it said, so a `namespace X { }` at its top
     /// is X itself rather than inside it.
     implicit: bool = true,
-    /// Outer namespaces of the `namespace X { }` blocks we're in.
-    blocks: std.ArrayList([]const u8) = .empty,
+    /// Outer namespaces of the `namespace X { }` blocks we're in, with their `[X86]` or `[X64]`.
+    blocks: std.ArrayList(Block) = .empty,
+    /// From `[X86] namespace X;` or the block we're in: what's in it is only for that pointer size.
+    ns_pointer_size: ?u8 = null,
+    /// Every `family X { .. }`, found before the rest.
+    families: std.ArrayList(Schema.Family) = .empty,
+    /// What each family's games declare, for `Family.Game.names` and `members`.
+    family_names: std.ArrayList([]GameNames) = .empty,
+    /// The family the rest of the file is in.
+    family: ?u32 = null,
+    /// Which of its games is being read.
+    game: ?u32 = null,
     /// This file's `use`s of namespaces types are declared in, not tools'.
     type_uses: []const []const u8 = &.{},
     /// Every namespace a file declares, and the ones around them, so `use` knows which are types'.
@@ -253,6 +267,26 @@ const Parser = struct {
         start: usize,
         ns: []const u8,
         uses: []const []const u8,
+        /// In a family, where each declaration's namespace is its game's.
+        family: bool = false,
+    };
+
+    const Block = struct {
+        ns: []const u8,
+        pointer_size: ?u8,
+    };
+
+    const GameNames = struct {
+        names: std.ArrayList([]const u8) = .empty,
+        members: std.ArrayList([]const u8) = .empty,
+    };
+
+    /// One annotation as written in a family, maybe for one game, like `Cs3: 0x40`.
+    const Entry = struct {
+        game: ?u32,
+        core: ?Core,
+        anns: Anns,
+        extra: ?Schema.Annotation,
     };
 
     const Template = struct {
@@ -398,6 +432,7 @@ const Parser = struct {
     fn findNamespaces(p: *P) Error!void {
         // Each open block's namespace and the depth of its braces
         var open: std.ArrayList(struct { ns: []const u8, depth: usize }) = .empty;
+        var headers: std.ArrayList(struct { at: usize, outer: []const u8 }) = .empty;
         var file_ns: []const u8 = p.opts.namespaceOf("");
         var implicit = true;
         try p.declareNamespace(file_ns);
@@ -425,6 +460,10 @@ const Parser = struct {
                     tok = marked;
                     continue;
                 }
+            }
+            if (std.mem.eql(u8, p.text(tok), "family")) {
+                try headers.append(p.arena, .{ .at = tok.start, .outer = if (open.items.len > 0) open.items[open.items.len - 1].ns else if (implicit) "" else file_ns });
+                continue;
             }
             if (!std.mem.eql(u8, p.text(tok), "namespace")) continue;
             const outer = if (open.items.len > 0) open.items[open.items.len - 1].ns else if (implicit) "" else file_ns;
@@ -456,6 +495,77 @@ const Parser = struct {
                 }
             }
         }
+        for (headers.items) |h| {
+            p.tok = scan(p.source, h.at);
+            try p.familyHeader(h.outer);
+        }
+        p.tok = scan(p.source, 0);
+    }
+
+    /// `family Ed8 { Cs1 [X86], Cs3 }`, read before the rest so a file can use one declared in another.
+    fn familyHeader(p: *P, outer: []const u8) Error!void {
+        const kw = p.advance();
+        const n = try p.name("the family's name");
+        // `family Ed8;` uses one
+        if (p.tok.tag != .l_brace) return;
+        _ = p.advance();
+        var games: List(Schema.Family.Game) = .{};
+        while (p.tok.tag != .r_brace) {
+            const at = p.tok.start;
+            const g = try p.name("a game's name, like Cs3");
+            for (games.all()) |o| if (std.mem.eql(u8, o.name, g)) return p.fail(at, "{s} already has a game {s}", .{ n, g });
+            const ga = try p.anns();
+            try p.allow(ga, &.{ .x64, .x86 }, "a family's game");
+            if (ga.extra.len > 0) return p.fail(at, "a family's game only takes [X86] or [X64]", .{});
+            try games.append(p, .{ .name = g, .pointer_size = ga.pointer_size, .at = @intCast(at) });
+            if (p.tok.tag == .comma) _ = p.advance() else if (p.tok.tag != .r_brace) return p.unexpected("',' or '}}'");
+        }
+        _ = p.advance();
+        if (games.all().len == 0) return p.fail(kw.start, "family {s} needs its games, like 'family {s} {{ Cs3, Cs4 }}'", .{ n, n });
+        for (p.families.items) |f| if (std.mem.eql(u8, f.name, n)) return p.fail(kw.start, "there's already a family {s}", .{n});
+        const family: Schema.Family = .{ .name = n, .namespace = outer, .games = try games.done(p), .at = @intCast(kw.start) };
+        try p.families.append(p.arena, family);
+        const names = try p.arena.alloc(GameNames, family.games.len);
+        @memset(names, .{});
+        try p.family_names.append(p.arena, names);
+        for (family.games) |g| try p.declareNamespace(try p.qualify(outer, g.name));
+    }
+
+    /// `family Ed8 { .. }` or `family Ed8;`, which puts the rest of the file in it.
+    fn familyUse(p: *P, a: Anns) Error!void {
+        const kw = p.advance();
+        try p.allow(a, &.{}, "a family");
+        if (a.extra.len > 0) return p.fail(kw.start, "a family can't have annotations", .{});
+        if (p.blocks.items.len > 0) return p.fail(kw.start, "a family is for the rest of the file, so it can't go in a namespace's {{ }}", .{});
+        if (p.family != null) return p.fail(kw.start, "the rest of the file is already in a family", .{});
+        const n = try p.name("the family's name");
+        const i = for (p.families.items, 0..) |f, i| {
+            if (std.mem.eql(u8, f.name, n)) break i;
+        } else return p.fail(kw.start, "there's no family {s}. Declare it like 'family {s} {{ Cs3, Cs4 }}'", .{ n, n });
+        if (p.tok.tag == .l_brace) {
+            while (p.tok.tag != .r_brace and p.tok.tag != .eof) _ = p.advance();
+            _ = try p.expect(.r_brace, "'}}'");
+            p.optionalSemicolon();
+        } else _ = try p.expect(.semicolon, "';' or its games in {{ }}");
+        p.family = @intCast(i);
+        try p.regions.append(p.arena, .{ .start = p.tok.start, .ns = p.ns, .uses = p.type_uses, .family = true });
+    }
+
+    fn currentFamily(p: *const P) ?*const Schema.Family {
+        return &p.families.items[p.family orelse return null];
+    }
+
+    fn gameIndex(p: *const P, n: []const u8) ?u32 {
+        const f = p.currentFamily() orelse return null;
+        for (f.games, 0..) |g, i| if (std.mem.eql(u8, g.name, n)) return @intCast(i);
+        return null;
+    }
+
+    /// Where `at` is, with a family's declarations in their game's namespace.
+    fn declRegion(p: *const P, at: usize, decl_name: []const u8) Region {
+        var r = p.regionAt(at);
+        if (r.family) r.ns = decl_name[0 .. Schema.namespaceEnd(decl_name) orelse 0];
+        return r;
     }
 
     fn pushRegion(p: *P) Error!void {
@@ -496,20 +606,23 @@ const Parser = struct {
     /// `namespace A.B;` for the rest of the file, or `namespace A.B { .. }`.
     fn namespaceDecl(p: *P, a: Anns) Error!void {
         const kw = p.advance();
-        try p.allow(a, &.{}, "a namespace");
-        if (a.extra.len > 0 or a.pointer_size != null) return p.fail(kw.start, "a namespace can't have annotations", .{});
+        try p.allow(a, &.{ .x64, .x86 }, "a namespace");
+        if (a.extra.len > 0) return p.fail(kw.start, "a namespace only takes [X86] or [X64]", .{});
+        if (p.family != null) return p.fail(kw.start, "a family puts each game in its own namespace, so it can't have namespaces in it", .{});
         const n = try p.dottedName("the namespace's name");
         if (p.tok.tag == .semicolon) {
             _ = p.advance();
             if (p.blocks.items.len > 0) return p.fail(kw.start, "`namespace {s};` is for the whole file, so it can't go in a namespace's {{ }}", .{n});
             p.ns = n;
             p.implicit = false;
+            p.ns_pointer_size = a.pointer_size;
         } else {
             _ = try p.expect(.l_brace, "';' or '{{'");
             // Written at the top of a file that didn't say its namespace, it's the one it names
             const outer = if (p.blocks.items.len == 0 and p.implicit) "" else p.ns;
-            try p.blocks.append(p.arena, p.ns);
+            try p.blocks.append(p.arena, .{ .ns = p.ns, .pointer_size = p.ns_pointer_size });
             p.ns = try p.qualify(outer, n);
+            if (a.pointer_size) |size| p.ns_pointer_size = size;
         }
         try p.pushRegion();
     }
@@ -517,6 +630,8 @@ const Parser = struct {
     fn endFile(p: *P) Error!void {
         if (p.blocks.items.len > 0) return p.fail(p.tok.start, "namespace {s} needs a '}}'", .{p.ns});
         p.ns = "";
+        p.ns_pointer_size = null;
+        p.family = null;
     }
 
     /// A file's own namespace from the options, till it says otherwise.
@@ -548,11 +663,13 @@ const Parser = struct {
     fn anns(p: *P) Error!Anns {
         var a: Anns = .{};
         var extra: List(Schema.Annotation) = .{};
+        var entries: List(Entry) = .{};
+        var marks: List(u32) = .{};
         // `[]T` is a slice type, not an annotation
         while (p.tok.tag == .l_bracket and p.peek().tag != .r_bracket) {
             _ = p.advance();
             while (true) {
-                try p.annotation(&a, &extra);
+                try p.annEntry(&entries, &marks);
                 if (p.tok.tag == .comma) {
                     _ = p.advance();
                     continue;
@@ -561,8 +678,132 @@ const Parser = struct {
                 break;
             }
         }
+        try p.settle(&a, &extra, entries.all(), marks.all());
         a.extra = try extra.done(p);
         return a;
+    }
+
+    /// One annotation, maybe for one game like `Cs3: 0x40`, or a game on its own, saying it has it.
+    fn annEntry(p: *P, entries: *List(Entry), marks: *List(u32)) Error!void {
+        var game: ?u32 = null;
+        if (p.isKeyword("Only") and p.peek().tag == .l_paren) return p.onlyIn(marks);
+        if (p.tok.tag == .ident) {
+            const next = p.peek().tag;
+            const n = p.text(p.tok);
+            if (next == .colon) {
+                const tok = p.advance();
+                const f = p.currentFamily() orelse return p.fail(tok.start, "values for one game, like '{s}: ..', only go in a family", .{n});
+                const i = p.gameIndex(n) orelse return p.fail(tok.start, "{s} has no game {s}", .{ f.name, n });
+                _ = p.advance();
+                game = i;
+            } else if (next != .l_paren and next != .dot and p.gameIndex(n) != null) {
+                return p.fail(p.tok.start, "for only some games, write [Only({s})]", .{n});
+            }
+        }
+        const at = p.tok.start;
+        var one: Anns = .{};
+        var ex: List(Schema.Annotation) = .{};
+        try p.annotation(&one, &ex);
+        const core_kind: ?Core = for (one.at, 0..) |x, i| {
+            if (x != null) break @fromBackingInt(@intCast(i));
+        } else null;
+        if (game != null and core_kind != null and (core_kind.? == .x64 or core_kind.? == .x86))
+            return p.fail(at, "a game's [X86] or [X64] goes in its family, like 'family F {{ Game [X86] }}'", .{});
+        try entries.append(p, .{ .game = game, .core = core_kind, .anns = one, .extra = if (ex.all().len > 0) ex.all()[0] else null });
+    }
+
+    /// `Only(Cs3, Cs4)`: it's only in those of the family's games.
+    fn onlyIn(p: *P, marks: *List(u32)) Error!void {
+        const kw = p.advance();
+        const f = p.currentFamily() orelse return p.fail(kw.start, "[Only] lists a family's games, so it goes in a family", .{});
+        if (marks.all().len > 0) return p.fail(kw.start, "there's already an [Only]", .{});
+        _ = try p.expect(.l_paren, "'('");
+        while (true) {
+            const tok = try p.expect(.ident, "a game's name");
+            const n = p.text(tok);
+            const i = p.gameIndex(n) orelse return p.fail(tok.start, "{s} has no game {s}", .{ f.name, n });
+            for (marks.all()) |m| if (m == i) return p.fail(tok.start, "{s} is already listed", .{n});
+            try marks.append(p, i);
+            if (p.tok.tag != .comma) break;
+            _ = p.advance();
+        }
+        _ = try p.expect(.r_paren, "',' or ')'");
+    }
+
+    /// The entries for the game being read: its own, else the ones for every game. It doesn't have what
+    /// only some games give values for, or what lists games without it.
+    fn settle(p: *P, a: *Anns, extra: *List(Schema.Annotation), entries: []const Entry, marks: []const u32) Error!void {
+        const here = p.game;
+        if (marks.len > 0) if (here) |g| {
+            if (std.mem.indexOfScalar(u32, marks, g) == null) a.absent = true;
+        };
+        for (entries) |e| {
+            if (e.game) |g| {
+                if (g != here) continue;
+            } else if (here) |g| {
+                if (p.kindFor(entries, e, g)) continue;
+            }
+            try p.apply(a, extra, e);
+        }
+        const g = here orelse return;
+        for (entries) |e| {
+            if (e.game == null) continue;
+            const default = for (entries) |o| {
+                if (o.game == null and p.sameKind(o, e)) break true;
+            } else false;
+            if (!default and !p.kindFor(entries, e, g)) a.absent = true;
+        }
+    }
+
+    /// Whether game `g` has its own of `e`'s kind.
+    fn kindFor(p: *const P, entries: []const Entry, e: Entry, g: u32) bool {
+        for (entries) |o| if (o.game == g and p.sameKind(o, e)) return true;
+        return false;
+    }
+
+    fn sameKind(p: *const P, x: Entry, y: Entry) bool {
+        if (x.core) |c| return if (y.core) |d| kindOf(c) == kindOf(d) else false;
+        if (y.core != null) return false;
+        const ax = x.extra.?;
+        const ay = y.extra.?;
+        return std.mem.eql(u8, ax.namespace, ay.namespace) and std.mem.eql(u8, p.groupOf(ax), p.groupOf(ay));
+    }
+
+    /// Calling conventions are one kind, and so are [X64] and [X86].
+    fn kindOf(c: Core) Core {
+        if (c.conv() != null) return .cdecl;
+        return if (c == .x86) .x64 else c;
+    }
+
+    /// The first of the group a tool's annotation stands in with, or its own name.
+    fn groupOf(p: *const P, a: Schema.Annotation) []const u8 {
+        const n = p.registered(a.namespace) orelse return a.name;
+        for (n.groups) |group| for (group) |member| if (std.mem.eql(u8, member, a.name)) return group[0];
+        return a.name;
+    }
+
+    fn apply(p: *P, a: *Anns, extra: *List(Schema.Annotation), e: Entry) Error!void {
+        if (e.extra) |x| return extra.append(p, x);
+        const c = e.core.?;
+        const i = @backingInt(c);
+        const at = e.anns.at[i].?;
+        if (c.conv() != null) {
+            if (a.conv != null) return p.fail(at, "there's already a calling convention", .{});
+        } else if (c == .x64 or c == .x86) {
+            if (a.pointer_size != null) return p.fail(at, "there's already an [X64] or [X86]", .{});
+        } else if (a.has(c)) {
+            return if (c == .offset) p.fail(at, "there's already an offset", .{}) else p.fail(at, "there's already a [{s}]", .{c.name()});
+        }
+        a.at[i] = at;
+        switch (c) {
+            .offset => a.offset = e.anns.offset,
+            .size => a.size = e.anns.size,
+            .bit => a.bit = e.anns.bit,
+            .virtual => a.virtual = e.anns.virtual,
+            .x64, .x86 => a.pointer_size = e.anns.pointer_size,
+            .root => {},
+            else => a.conv = e.anns.conv,
+        }
     }
 
     fn annotation(p: *P, a: *Anns, extra: *List(Schema.Annotation)) Error!void {
@@ -591,7 +832,7 @@ const Parser = struct {
                 if (ns.len > 0) return p.fail(tok.start, "[{s}] could be {s}.{s} or {s}.{s}. Write the one you mean", .{ n, ns, n, u, n });
                 ns = u;
             };
-            if (ns.len == 0) return p.fail(tok.start, "there's no [{s}]. The core ones are Offset, Size, Bit, Virtual, X64, X86, Root and the calling conventions. Others need their namespace, like [wraith.{s}], or a `use`", .{ n, n });
+            if (ns.len == 0) return p.fail(tok.start, "there's no [{s}]. The core ones are Offset, Size, Bit, Virtual, X64, X86, Root, Only and the calling conventions. Others need their namespace, like [wraith.{s}], or a `use`", .{ n, n });
         }
         const list = if (p.tok.tag == .l_paren) try p.argList() else &.{};
         try extra.append(p, .{ .namespace = ns, .name = n, .args = list, .at = @intCast(tok.start) });
@@ -798,106 +1039,180 @@ const Parser = struct {
         try p.uses_();
         const first_uses = p.uses;
 
-        var types: List(Schema.Type) = .{};
-        var traits: List(Schema.Trait) = .{};
-        var impls: List(Schema.Impl) = .{};
-        var constants: List(Schema.Constant) = .{};
-        var functions: List(Schema.Method) = .{};
-        var statics: List(Schema.Static) = .{};
+        var l: Lists = .{};
         while (p.tok.tag != .eof) {
             // The end of a `namespace X { }`
             if (p.tok.tag == .r_brace and p.blocks.items.len > 0) {
                 _ = p.advance();
-                p.ns = p.blocks.pop().?;
+                const b = p.blocks.pop().?;
+                p.ns = b.ns;
+                p.ns_pointer_size = b.pointer_size;
                 try p.pushRegion();
                 continue;
             }
-            var a = try p.anns();
-            // Declarations for the other kind of code are parsed, then dropped
-            const only = a.pointer_size;
-            a.at[@backingInt(Core.x64)] = null;
-            a.at[@backingInt(Core.x86)] = null;
-            const before = .{ types.all().len, traits.all().len, impls.all().len, constants.all().len, functions.all().len, statics.all().len, p.templates.items.len };
-            defer if (only) |size| if (size != p.opts.pointer_size) {
-                types.truncate(before[0]);
-                traits.truncate(before[1]);
-                impls.truncate(before[2]);
-                constants.truncate(before[3]);
-                functions.truncate(before[4]);
-                statics.truncate(before[5]);
-                p.templates.shrinkRetainingCapacity(before[6]);
+            const family = p.currentFamily() orelse {
+                try p.declaration(&l);
+                continue;
             };
-            if (p.isKeyword("struct") or p.isKeyword("union")) {
-                var params: []const []const u8 = &.{};
-                const t = try p.structDef(a, &types, &params);
-                if (params.len > 0) {
-                    try p.templates.append(p.arena, .{ .type = t, .params = params });
-                } else try types.append(p, t);
-            } else if (p.isKeyword("namespace")) {
-                try p.namespaceDecl(a);
-            } else if (p.isKeyword("enum")) {
-                try types.append(p, try p.enumDef(a));
-            } else if (p.isKeyword("bitfield")) {
-                try types.append(p, try p.bitfieldDef(a));
-            } else if (p.isKeyword("error")) {
-                try types.append(p, try p.errorDef(a));
-            } else if (p.isKeyword("opaque")) {
-                const kw = p.advance();
-                try p.allow(a, &.{}, "an opaque type");
-                const n = try p.declName(try p.name("the type's name"));
-                _ = try p.expect(.semicolon, "';'");
-                try types.append(p, .{ .name = n, .at = @intCast(kw.start), .annotations = a.extra, .kind = .@"opaque" });
-            } else if (p.isKeyword("fn")) {
-                // A named function type, like `fn void Task(u32 id);`
-                const kw = p.advance();
-                try p.allow(a, &convs, "a function type");
-                const ret = try p.typeRef();
-                const n = try p.declName(try p.name("the function type's name"));
-                const params = try p.paramList();
-                _ = try p.expect(.semicolon, "';'");
-                try types.append(p, .{ .name = n, .at = @intCast(kw.start), .annotations = a.extra, .kind = .{ .func = .{ .params = params, .ret = ret, .conv = a.conv orelse .c } } });
-            } else if (p.isKeyword("trait")) {
-                try traits.append(p, try p.traitDef(a));
-            } else if (p.isKeyword("impl")) {
-                try impls.append(p, try p.implDef(a));
-            } else if (p.isKeyword("const")) {
-                try constants.append(p, try p.constDef(a));
-            } else if (p.isKeyword("file")) {
-                // The next file in a bundle, with its own `use`s
-                try p.allow(a, &.{}, "a file");
-                try p.endFile();
-                try p.fileMarker();
-                try p.uses_();
-            } else if (p.isKeyword("use")) {
-                return p.fail(p.tok.start, "`use` goes at the top of the file, before anything else", .{});
-            } else if (p.isKeyword("static")) {
-                // A global in existing code, like `[Sig("..")] static Player* player;`
-                const at = p.advance().start;
-                const ty = try p.typeRef();
-                const n = try p.declName(try p.name("the static's name"));
-                try statics.append(p, try p.gameStatic(a, ty, n, at));
-            } else if (p.tok.tag == .ident or p.tok.tag == .question) {
-                // A function in existing code, like `[Sig("..")] i32 spawn(u32 kind);`
-                const at = p.tok.start;
-                const ret = try p.typeRef();
-                const n = try p.declName(try p.name("the function's name"));
-                if (p.tok.tag != .l_paren) return p.fail(at, "expected struct, union, enum, bitfield, error, opaque, fn, trait, impl, const, static, namespace or a function like 'i32 spawn(u32 kind);'", .{});
-                try functions.append(p, try p.gameMethod(a, ret, n, at, false, true));
-            } else {
-                return p.unexpected("struct, union, enum, bitfield, error, opaque, fn, trait, impl, const, static, namespace or a function");
+            if (p.isKeyword("file")) {
+                try p.declaration(&l);
+                continue;
             }
+            // Read once for each game, in its namespace
+            const start = p.tok;
+            const outer = p.ns;
+            for (family.games, 0..) |g, i| {
+                p.tok = start;
+                p.game = @intCast(i);
+                p.ns = try p.qualify(family.namespace, g.name);
+                try p.declaration(&l);
+            }
+            p.game = null;
+            p.ns = outer;
         }
         try p.endFile();
+        const families = try p.arena.dupe(Schema.Family, p.families.items);
+        for (families, p.family_names.items) |*f, names| {
+            const games = try p.arena.dupe(Schema.Family.Game, f.games);
+            for (games, names) |*g, n| {
+                g.names = n.names.items;
+                g.members = n.members.items;
+            }
+            f.games = games;
+        }
         return .{
             .pointer_size = p.opts.pointer_size,
             .uses = first_uses,
-            .types = try types.done(p),
-            .traits = try traits.done(p),
-            .impls = try impls.done(p),
-            .constants = try constants.done(p),
-            .functions = try functions.done(p),
-            .statics = try statics.done(p),
+            .types = try l.types.done(p),
+            .traits = try l.traits.done(p),
+            .impls = try l.impls.done(p),
+            .constants = try l.constants.done(p),
+            .functions = try l.functions.done(p),
+            .statics = try l.statics.done(p),
+            .families = families,
         };
+    }
+
+    const Lists = struct {
+        types: List(Schema.Type) = .{},
+        traits: List(Schema.Trait) = .{},
+        impls: List(Schema.Impl) = .{},
+        constants: List(Schema.Constant) = .{},
+        functions: List(Schema.Method) = .{},
+        statics: List(Schema.Static) = .{},
+    };
+
+    /// One declaration, or a namespace, family or file starting. Dropped if it's for the other pointer
+    /// size, or a family's game being read doesn't have it.
+    fn declaration(p: *P, l: *Lists) Error!void {
+        var a = try p.anns();
+        if (p.isKeyword("namespace")) return p.namespaceDecl(a);
+        if (p.game != null and p.isKeyword("impl")) return p.fail(p.tok.start, "impls don't go in a family yet", .{});
+        const game_size = if (p.game) |g| p.currentFamily().?.games[g].pointer_size else null;
+        const only = a.pointer_size orelse game_size orelse p.ns_pointer_size;
+        a.at[@backingInt(Core.x64)] = null;
+        a.at[@backingInt(Core.x86)] = null;
+        const before: [7]usize = .{ l.types.all().len, l.traits.all().len, l.impls.all().len, l.constants.all().len, l.functions.all().len, l.statics.all().len, p.templates.items.len };
+        try p.declarationBody(l, a);
+        if (p.game != null and !a.absent) try p.noteNames(l, before);
+        if (a.absent or (only != null and only.? != p.opts.pointer_size)) {
+            l.types.truncate(before[0]);
+            l.traits.truncate(before[1]);
+            l.impls.truncate(before[2]);
+            l.constants.truncate(before[3]);
+            l.functions.truncate(before[4]);
+            l.statics.truncate(before[5]);
+            p.templates.shrinkRetainingCapacity(before[6]);
+        }
+    }
+
+    /// What a family's game declared, without its namespace, even when this build drops it.
+    fn noteNames(p: *P, l: *const Lists, before: [7]usize) Error!void {
+        const names = &p.family_names.items[p.family.?][p.game.?];
+        const skip = p.ns.len + 1;
+        for (l.types.all()[before[0]..]) |t| {
+            if (t.nested) continue;
+            try p.noteType(names, t, skip);
+        }
+        for (p.templates.items[before[6]..]) |t| try p.noteType(names, t.type, skip);
+        for (l.traits.all()[before[1]..]) |t| try names.names.append(p.arena, t.name[skip..]);
+        for (l.constants.all()[before[3]..]) |k| try names.names.append(p.arena, k.name[skip..]);
+        for (l.functions.all()[before[4]..]) |f| try names.names.append(p.arena, f.name[skip..]);
+        for (l.statics.all()[before[5]..]) |v| try names.names.append(p.arena, v.name[skip..]);
+    }
+
+    fn noteType(p: *P, names: *GameNames, t: Schema.Type, skip: usize) Error!void {
+        const leaf = t.name[skip..];
+        try names.names.append(p.arena, leaf);
+        const st = switch (t.kind) {
+            .@"struct", .@"union" => |st| st,
+            else => return,
+        };
+        for (st.fields) |f| try names.members.append(p.arena, try p.dotted(leaf, f.name));
+        for (st.methods) |m| try names.members.append(p.arena, try p.dotted(leaf, m.name));
+        for (st.statics) |v| try names.members.append(p.arena, try p.dotted(leaf, v.name));
+    }
+
+    fn declarationBody(p: *P, l: *Lists, a: Anns) Error!void {
+        if (p.isKeyword("struct") or p.isKeyword("union")) {
+            var params: []const []const u8 = &.{};
+            const t = try p.structDef(a, &l.types, &params);
+            if (params.len > 0) {
+                try p.templates.append(p.arena, .{ .type = t, .params = params });
+            } else try l.types.append(p, t);
+        } else if (p.isKeyword("family")) {
+            try p.familyUse(a);
+        } else if (p.isKeyword("enum")) {
+            try l.types.append(p, try p.enumDef(a));
+        } else if (p.isKeyword("bitfield")) {
+            try l.types.append(p, try p.bitfieldDef(a));
+        } else if (p.isKeyword("error")) {
+            try l.types.append(p, try p.errorDef(a));
+        } else if (p.isKeyword("opaque")) {
+            const kw = p.advance();
+            try p.allow(a, &.{}, "an opaque type");
+            const n = try p.declName(try p.name("the type's name"));
+            _ = try p.expect(.semicolon, "';'");
+            try l.types.append(p, .{ .name = n, .at = @intCast(kw.start), .annotations = a.extra, .kind = .@"opaque" });
+        } else if (p.isKeyword("fn")) {
+            // A named function type, like `fn void Task(u32 id);`
+            const kw = p.advance();
+            try p.allow(a, &convs, "a function type");
+            const ret = try p.typeRef();
+            const n = try p.declName(try p.name("the function type's name"));
+            const params = try p.paramList();
+            _ = try p.expect(.semicolon, "';'");
+            try l.types.append(p, .{ .name = n, .at = @intCast(kw.start), .annotations = a.extra, .kind = .{ .func = .{ .params = params, .ret = ret, .conv = a.conv orelse .c } } });
+        } else if (p.isKeyword("trait")) {
+            try l.traits.append(p, try p.traitDef(a));
+        } else if (p.isKeyword("impl")) {
+            try l.impls.append(p, try p.implDef(a));
+        } else if (p.isKeyword("const")) {
+            try l.constants.append(p, try p.constDef(a));
+        } else if (p.isKeyword("file")) {
+            // The next file in a bundle, with its own `use`s
+            try p.allow(a, &.{}, "a file");
+            try p.endFile();
+            try p.fileMarker();
+            try p.uses_();
+        } else if (p.isKeyword("use")) {
+            return p.fail(p.tok.start, "`use` goes at the top of the file, before anything else", .{});
+        } else if (p.isKeyword("static")) {
+            // A global in existing code, like `[Sig("..")] static Player* player;`
+            const at = p.advance().start;
+            const ty = try p.typeRef();
+            const n = try p.declName(try p.name("the static's name"));
+            try l.statics.append(p, try p.gameStatic(a, ty, n, at));
+        } else if (p.tok.tag == .ident or p.tok.tag == .question) {
+            // A function in existing code, like `[Sig("..")] i32 spawn(u32 kind);`
+            const at = p.tok.start;
+            const ret = try p.typeRef();
+            const n = try p.declName(try p.name("the function's name"));
+            if (p.tok.tag != .l_paren) return p.fail(at, "expected struct, union, enum, bitfield, error, opaque, fn, trait, impl, const, static, namespace or a function like 'i32 spawn(u32 kind);'", .{});
+            try l.functions.append(p, try p.gameMethod(a, ret, n, at, false, true));
+        } else {
+            return p.unexpected("struct, union, enum, bitfield, error, opaque, fn, trait, impl, const, static, namespace, family or a function");
+        }
     }
 
     /// `file "name.sal";`, which a bundle puts before each file.
@@ -956,9 +1271,11 @@ const Parser = struct {
                 const ty = try p.typeRef();
                 const n = try p.name("the static's name");
                 if (p.tok.tag == .l_paren) {
-                    try methods.append(p, try p.gameMethod(fa, ty, n, at, true, true));
+                    const m = try p.gameMethod(fa, ty, n, at, true, true);
+                    if (!fa.absent) try methods.append(p, m);
                 } else {
-                    try statics.append(p, try p.gameStatic(fa, ty, n, at));
+                    const v = try p.gameStatic(fa, ty, n, at);
+                    if (!fa.absent) try statics.append(p, v);
                 }
                 continue;
             }
@@ -966,7 +1283,8 @@ const Parser = struct {
             const n = try p.name("the field's name");
             if (p.tok.tag == .l_paren) {
                 if (is_union) return p.fail(at, "{s}: a union only holds data", .{type_name});
-                try methods.append(p, try p.gameMethod(fa, ty, n, at, true, false));
+                const m = try p.gameMethod(fa, ty, n, at, true, false);
+                if (!fa.absent) try methods.append(p, m);
                 continue;
             }
             try p.allow(fa, if (is_union) &.{} else &.{.offset}, if (is_union) "a union field" else "a field");
@@ -979,12 +1297,14 @@ const Parser = struct {
                 };
                 if (backing == null) return p.fail(at, "{s}.{s}: a field with bits is an unsigned int, not {f}", .{ type_name, n, ty });
                 const bits_name = try p.dotted(type_name, n);
-                try types.append(p, .{ .name = bits_name, .at = @intCast(at), .nested = true, .kind = .{ .bitfield = .{ .backing = backing.?, .members = try p.bitsBody(bits_name) } } });
+                const members = try p.bitsBody(bits_name);
+                if (fa.absent) continue;
+                try types.append(p, .{ .name = bits_name, .at = @intCast(at), .nested = true, .kind = .{ .bitfield = .{ .backing = backing.?, .members = members } } });
                 try fields.append(p, .{ .name = n, .type = .{ .named = bits_name }, .offset = offset, .at = @intCast(at), .annotations = fa.extra });
                 continue;
             }
             _ = try p.expect(.semicolon, "';'");
-            try fields.append(p, .{ .name = n, .type = ty, .offset = offset, .at = @intCast(at), .annotations = fa.extra });
+            if (!fa.absent) try fields.append(p, .{ .name = n, .type = ty, .offset = offset, .at = @intCast(at), .annotations = fa.extra });
         }
         _ = p.advance();
         p.optionalSemicolon();
@@ -1013,6 +1333,7 @@ const Parser = struct {
         while (p.tok.tag != .r_brace) {
             const fa = try p.anns();
             try p.allow(fa, &.{}, "a tagged union's member");
+            if (fa.absent) return p.fail(p.tok.start, "a tagged union's members are in every game", .{});
             const at = p.tok.start;
             const ty = try p.typeRef();
             const n = try p.name("the member's name");
@@ -1046,7 +1367,8 @@ const Parser = struct {
         _ = try p.expect(.semicolon, "';'");
         return .{
             .name = n,
-            .signature = .{ .params = params, .ret = ret, .conv = a.conv orelse .c },
+            // MSVC's methods take `this` in ecx on x86
+            .signature = .{ .params = params, .ret = ret, .conv = a.conv orelse if (in_struct and !static and p.opts.pointer_size == 4) .thiscall else .c },
             .static = static or !in_struct,
             .virtual = if (a.has(.virtual)) a.virtual else null,
             .at = @intCast(at),
@@ -1153,6 +1475,7 @@ const Parser = struct {
             }
             if (bits == 0) return p.fail(type_tok.start, "{s}.{s} needs at least one bit", .{ type_name, n });
             const bit = if (ma.has(.bit)) ma.bit else next;
+            if (ma.absent) continue;
             try members.append(p, .{ .name = n, .bit = bit, .bits = bits, .type = member, .at = @intCast(type_tok.start) });
             next = bit +| bits;
         }
@@ -1203,6 +1526,7 @@ const Parser = struct {
             const ma = try p.anns();
             const at = p.tok.start;
             try p.allow(ma, &convs, "a method");
+            if (ma.absent) return p.fail(at, "a trait's methods are in every game", .{});
             var static = false;
             var is_async = false;
             while (true) {
@@ -1341,12 +1665,12 @@ const Parser = struct {
         const declared = r.types.items.len;
         for (0..declared) |i| {
             const t = r.types.items[i];
-            const done = try r.typeDef(t, typeScope(p.regionAt(t.at), t.name), .{});
+            const done = try r.typeDef(t, typeScope(p.declRegion(t.at, t.name), t.name), .{});
             r.types.items[i] = done;
         }
         const traits = try p.arena.dupe(Schema.Trait, s.traits);
         for (traits) |*t| {
-            const region = p.regionAt(t.at);
+            const region = p.declRegion(t.at, t.name);
             const bases = try p.arena.alloc([]const u8, t.bases.len);
             for (t.bases, bases) |b, *out| out.* = try r.name(b, region, .{}, t.at);
             t.bases = bases;
@@ -1362,9 +1686,9 @@ const Parser = struct {
             im.@"for" = try r.name(im.@"for", region, .{}, im.at);
         }
         const functions = try p.arena.dupe(Schema.Method, s.functions);
-        for (functions) |*f| f.signature = try r.signature(f.signature, p.regionAt(f.at), .{}, f.at);
+        for (functions) |*f| f.signature = try r.signature(f.signature, p.declRegion(f.at, f.name), .{}, f.at);
         const statics = try p.arena.dupe(Schema.Static, s.statics);
-        for (statics) |*v| v.type = try r.ref(v.type, p.regionAt(v.at), .{}, v.at);
+        for (statics) |*v| v.type = try r.ref(v.type, p.declRegion(v.at, v.name), .{}, v.at);
         s.types = r.types.items;
         s.traits = traits;
         s.impls = impls;
@@ -1498,7 +1822,7 @@ const Parser = struct {
             // Its place, kept while what it uses is made
             const i = r.types.items.len;
             try r.types.append(p.arena, t);
-            const done = try r.typeDef(t, p.regionAt(template.type.at), .{ .params = template.params, .args = args });
+            const done = try r.typeDef(t, p.declRegion(template.type.at, template.type.name), .{ .params = template.params, .args = args });
             r.types.items[i] = done;
         }
 

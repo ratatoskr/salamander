@@ -330,8 +330,25 @@ const Gen = struct {
         }
         for (s.traits) |*t| if (!g.aliased(t.at)) try g.trait(t);
         try g.declared();
+        for (s.families) |f| try g.family(f);
 
         try g.print("\n#endif\n", .{});
+    }
+
+    /// A family's games, and `Cs3_has_Camera_fov` for each name any of them has, so a name none has doesn't compile.
+    fn family(g: *Gen, f: Schema.Family) Error!void {
+        const full = if (f.namespace.len > 0) try g.fmt("{s}.{s}", .{ f.namespace, f.name }) else f.name;
+        const e = try g.name(full);
+        try g.print("\n/* The games family {s} covers, and what each has */\ntypedef enum {s} {{", .{ f.name, e });
+        for (f.games, 0..) |game, i| try g.print("{s}{s}_{s}", .{ if (i > 0) ", " else " ", e, game.name });
+        try g.print(" }} {s};\n", .{e});
+        const has = try lang.familyHas(g.a, f);
+        var buf: [256]u8 = undefined;
+        for (f.games, 0..) |game, i| {
+            try g.print("enum {{", .{});
+            for (has, 0..) |h, j| try g.print("{s}{s} = {d}", .{ if (j > 0) ", " else " ", try g.name(try g.fmt("{s}.has_{s}", .{ f.namespaceOf(&buf, game), h.key })), @intFromBool(h.in[i]) });
+            try g.print(" }};\n", .{});
+        }
     }
 
     /// Existing code the schema declares: each one's full name, and a pointer type for functions, `self` first for methods.

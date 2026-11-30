@@ -66,6 +66,17 @@ pub fn globals(w: *Writer, s: Schema, source: []const u8, singletons: []const []
     };
 }
 
+/// A family's game's `has`: what it has of what any game in its family has.
+fn gameHas(w: *Writer, s: Schema, path: []const u8, indent: []const u8) Error!void {
+    var arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
+    defer arena.deinit();
+    const has = types.gameHas(arena.allocator(), s, path) catch return error.WriteFailed;
+    if (has.len == 0) return;
+    try w.print("{s}/** What this game has, of what any game in its family has. */\n{s}readonly has: {{\n", .{ indent, indent });
+    for (has) |h| try w.print("{s}  readonly {s}: {s};\n", .{ indent, h[0], if (h[1]) "true" else "false" });
+    try w.print("{s}}};\n", .{indent});
+}
+
 /// What goes before what's at the top, "" in a module.
 var declare_word: []const u8 = "declare ";
 
@@ -131,6 +142,7 @@ fn object(w: *Writer, s: Schema, source: []const u8, path: []const u8, depth: us
 
     var inner: types.Children = .init(s, path, .value);
     while (inner.next()) |ns| if (types.holder(s, ns) == null) try objectProperty(w, s, source, types.leafOf(ns), ns, depth + 1);
+    try gameHas(w, s, path, indent);
     // A struct's class has its own already
     const has_class_addresses = if (types.holder(s, path)) |h| h.what == .type and h.what.type.kind == .@"struct" and
         h.what.type.kind.@"struct".methods.len + h.what.type.kind.@"struct".statics.len > 0 else false;

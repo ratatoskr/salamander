@@ -11,6 +11,7 @@ Pre-release. Expect breaking changes.
 ## Features
 
 - Schemas with structs, unions, tagged unions, enums, bitfields, errors, generics, namespaces, and traits with plain, async and failing methods.
+- Families: one schema for a series of games, each in its own namespace with its own offsets, and a `has` that won't compile for a name no game has.
 - Generates Zig, C, C++20, Rust and C# (JIT or NativeAOT), each with idiomatic types over a shared ABI.
 - JavaScript (QuickJS-ng) and Lua 5.5 scripts call and implement traits, with TypeScript and LuaLS typings.
 - Trait objects that cross DLLs and languages, checked by hash, and stop when their owner goes.

@@ -687,3 +687,28 @@ test "namespaces and generics" {
     try testing.expectEqual(gen.Scene_List_Scene_Entry_u32_Scene_NodePtr, @FieldType(gen.Scene_Map_u32_Scene_NodePtr, "entries"));
     try testing.expectEqual(3 * @sizeOf(usize), @sizeOf(gen.Scene.List_Vec3));
 }
+
+const family = @import("family");
+
+test "a family's games each have their types, and has checks names against them all" {
+    const T = family.Trails;
+    try testing.expectEqual(0x20, @offsetOf(T.Of(.Kuro).Camera, "fov"));
+    try testing.expectEqual(0x10, @offsetOf(family.Kai.Camera, "fov"));
+    try testing.expect(family.Kuro.has(.Minimap, null));
+    try testing.expect(!family.Kai.has(.Minimap, null));
+    try testing.expect(family.Kai.has(.Camera, .goal_fov));
+    try testing.expect(T.has(.Old, .Camera, .fov));
+    try testing.expect(!T.has(.Old, .Camera, .goal_fov));
+    try testing.expectEqual(family.Trails.Game.Kai, family.Kai.game);
+    // Old is x86, so other builds don't have it
+    if (@sizeOf(usize) == 8) try testing.expectEqual(void, T.Of(.Old));
+    try testing.expectEqual(4, T.pointer_sizes[0].?);
+    // Known at compile time, so a game without it doesn't compile the branch
+    try testing.expectEqual(0, minimapSize(family.Kai));
+    try testing.expectEqual(4, minimapSize(family.Kuro));
+}
+
+fn minimapSize(comptime G: type) usize {
+    if (G.has(.Minimap, null)) return @sizeOf(G.Minimap);
+    return 0;
+}

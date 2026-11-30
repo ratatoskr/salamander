@@ -764,6 +764,32 @@ fn fillSchema(b: *Binder, all: Value, s: Schema) convert.Error!void {
         try b.declaredStatic(in, leaf, v.name);
         try b.addressIn(in, leaf, v.name);
     }
+    // Each game's `has`, like `Cs3.has.Camera_fov`
+    for (s.families) |f| for (f.games) |game| {
+        if (!Schema.Family.builds(game, s.pointer_size)) continue;
+        var ns_buf: [128]u8 = undefined;
+        const has = try b.objectIn(all, std.fmt.bufPrint(&buf, "{s}.has", .{f.namespaceOf(&ns_buf, game)}) catch continue);
+        defer c.JS_FreeValue(ctx, has);
+        var key: [256]u8 = undefined;
+        for ([_]bool{ false, true }) |members| for (f.games) |other| for (if (members) other.members else other.names) |n| {
+            const k = flatKey(&key, n) orelse continue;
+            qjs.set(ctx, has, k, c.JS_NewBool(ctx, listed(if (members) game.members else game.names, n)));
+        };
+    };
+}
+
+/// `Camera.fov` as `Camera_fov`, how `has` names it in every language.
+fn flatKey(buf: []u8, n: []const u8) ?[]const u8 {
+    if (n.len > buf.len) return null;
+    const out = buf[0..n.len];
+    @memcpy(out, n);
+    std.mem.replaceScalar(u8, out, '.', '_');
+    return out;
+}
+
+fn listed(list: []const []const u8, n: []const u8) bool {
+    for (list) |x| if (std.mem.eql(u8, x, n)) return true;
+    return false;
 }
 
 /// `addresses[leaf]()` on `holder`, where `full` is, like Zig's and C#'s.

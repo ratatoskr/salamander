@@ -148,6 +148,7 @@ pub fn build(b: *std.Build) void {
             .{ .name = "salamander_runtime", .module = runtime },
             .{ .name = "generated", .module = generated },
             .{ .name = "plain", .module = generate(b, gen, runtime, .{ .source = b.path("src/zig/plain.sal"), .target = target }) },
+            .{ .name = "family", .module = generate(b, gen, runtime, .{ .source = b.path("src/zig/family.sal"), .target = target }) },
             .{ .name = "salamander_sys", .module = sys },
             // And Rust's, built by cargo into a library the tests load
             .{ .name = "rust_test", .module = rustProbe(b, gen, target) },

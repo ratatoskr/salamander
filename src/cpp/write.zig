@@ -422,9 +422,25 @@ const Gen = struct {
             try g.objectDefs(t.name, ms, g.s.traitHash(t), t.name, sigs, false);
         };
         try g.declared();
+        for (s.families) |f| try g.family(f);
         try g.close();
 
         try g.print("\n#endif\n", .{});
+    }
+
+    /// A family's games as an enum, and `Cs3::has::Camera_fov` for each name any of them has, so a name none has doesn't compile.
+    fn family(g: *Gen, f: Schema.Family) Error!void {
+        const full = if (f.namespace.len > 0) try g.fmt("{s}.{s}", .{ f.namespace, f.name }) else f.name;
+        const e = try g.enterFor(full);
+        try g.print("\n// The games family {s} covers\nenum class {s} {{", .{ f.name, e });
+        for (f.games, 0..) |game, i| try g.print("{s}{s}", .{ if (i > 0) ", " else " ", game.name });
+        try g.print(" }};\n", .{});
+        const has = try lang.familyHas(g.a, f);
+        var buf: [256]u8 = undefined;
+        for (f.games, 0..) |game, i| for (has) |h| {
+            const leaf = try g.enterFor(try g.fmt("{s}.has.{s}", .{ f.namespaceOf(&buf, game), h.key }));
+            try g.print("inline constexpr bool {s} = {s};\n", .{ leaf, if (h.in[i]) "true" else "false" });
+        };
     }
 
     fn intLiteral(g: *Gen, value: i128, unsigned: bool) Error![]const u8 {

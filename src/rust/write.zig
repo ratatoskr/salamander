@@ -565,7 +565,23 @@ const Gen = struct {
             try g.object(t.name, t, ms, g.s.traitHash(t), t.name, sigs);
         };
         try g.declared();
+        for (s.families) |f| try g.family(f);
         try g.finish();
+    }
+
+    /// A family's games as an enum, and `cs3::has::Camera_fov` for each name any of them has, so a name none has doesn't compile.
+    fn family(g: *Gen, f: Schema.Family) Error!void {
+        const full = if (f.namespace.len > 0) try g.fmt("{s}.{s}", .{ f.namespace, f.name }) else f.name;
+        const sc = try g.enterFor(full);
+        try g.print("\n/// The games family {s} covers.\n{s}#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]\npub enum {s} {{\n", .{ f.name, caseAllow(sc.leaf), sc.leaf });
+        for (f.games) |game| try g.print("    {s},\n", .{game.name});
+        try g.print("}}\n", .{});
+        const has = try lang.familyHas(g.a, f);
+        var buf: [256]u8 = undefined;
+        for (f.games, 0..) |game, i| {
+            _ = try g.enterFor(try g.fmt("{s}.has.x", .{f.namespaceOf(&buf, game)}));
+            for (has) |h| try g.print("#[allow(non_upper_case_globals)]\npub const {s}: bool = {s};\n", .{ h.key, if (h.in[i]) "true" else "false" });
+        }
     }
 
     /// Each module once, nested in the ones around it.

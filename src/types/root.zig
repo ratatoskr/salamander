@@ -61,6 +61,24 @@ pub fn writeTypeName(w: *std.Io.Writer, name: []const u8) std.Io.Writer.Error!vo
 }
 
 /// The first dot in `name` that isn't in a generic's `<..>`.
+/// The family game whose namespace is `path`, like `Cs3`, which scripts get `has` on.
+pub fn gameAt(s: Schema, path: []const u8) ?struct { family: *const Schema.Family, index: usize } {
+    var buf: [256]u8 = undefined;
+    for (s.families) |*f| for (f.games, 0..) |g, i| {
+        if (Schema.Family.builds(g, s.pointer_size) and std.mem.eql(u8, f.namespaceOf(&buf, g), path)) return .{ .family = f, .index = i };
+    };
+    return null;
+}
+
+/// Every name the game at `path` might have, like `Camera_fov`, and whether it does. Empty if it's no game's.
+pub fn gameHas(a: std.mem.Allocator, s: Schema, path: []const u8) error{OutOfMemory}![]const struct { []const u8, bool } {
+    const at = gameAt(s, path) orelse return &.{};
+    const all = try @import("salamander_lang").familyHas(a, at.family.*);
+    const out = try a.alloc(struct { []const u8, bool }, all.len);
+    for (all, out) |h, *o| o.* = .{ h.key, h.in[at.index] };
+    return out;
+}
+
 pub fn firstDot(name: []const u8) ?usize {
     var depth: usize = 0;
     for (name, 0..) |c, i| switch (c) {
