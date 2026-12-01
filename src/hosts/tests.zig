@@ -737,8 +737,8 @@ test "a family's games each have has, for what they have of what any of them has
         \\[Only(Kuro)] struct Minimap { u32 zoom; }
     ;
     const sources = [_][]const u8{
-        "import { Kai, Kuro } from \"schema\"; globalThis.out = [Kai.has.Minimap, Kuro.has.Minimap, Kai.has.Camera_goal_fov, Kuro.has.Camera_goal_fov, Kai.has.Camera_fov].join(\" \");",
-        "local s = require(\"schema\"); out = table.concat({ tostring(s.Kai.has.Minimap), tostring(s.Kuro.has.Minimap), tostring(s.Kai.has.Camera_goal_fov), tostring(s.Kuro.has.Camera_goal_fov), tostring(s.Kai.has.Camera_fov) }, \" \")",
+        "import { Trails } from \"schema\"; const { Kai, Kuro } = Trails; globalThis.out = [Kai.has.Minimap, Kuro.has.Minimap, Kai.has.Camera_goal_fov, Kuro.has.Camera_goal_fov, Kai.has.Camera_fov].join(\" \");",
+        "local s = require(\"schema\").Trails; out = table.concat({ tostring(s.Kai.has.Minimap), tostring(s.Kuro.has.Minimap), tostring(s.Kai.has.Camera_goal_fov), tostring(s.Kuro.has.Camera_goal_fov), tostring(s.Kai.has.Camera_fov) }, \" \")",
     };
     for (&cases, sources) |*case, text| {
         var files: Files = .{ .case = case };

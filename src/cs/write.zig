@@ -662,20 +662,22 @@ const Gen = struct {
         try g.print("}}\n", .{});
     }
 
-    /// A family's games as an enum, and `Cs3.Has.Camera_fov` for each name any of them has, so a name none has doesn't compile.
+    /// A family's games as `Ed8.Game`, and `Ed8.Cs3.Has.Camera_fov` for each name any of them has, so a name none has doesn't compile.
     fn family(g: *Gen, f: Schema.Family) Error!void {
-        const full = if (f.namespace.len > 0) try g.fmt("{s}.{s}", .{ f.namespace, f.name }) else f.name;
+        var own_buf: [256]u8 = undefined;
+        const own = try g.a.dupe(u8, f.ownNamespace(&own_buf));
+        const full = try g.fmt("{s}.Game", .{own});
         var close = try g.open(full);
         try g.print("\n/// <summary>The games family {s} covers.</summary>\npublic enum {s}\n{{\n", .{ f.name, try g.leaf(full) });
         for (f.games) |game| try g.print("    {s},\n", .{game.name});
         try g.print("}}\n{s}", .{close});
         // C# can't write code once over each game's types, so it picks a game's code by the enum
         const name = try g.leaf(full);
-        close = try g.open(try g.fmt("{s}Games", .{full}));
+        close = try g.open(try g.fmt("{s}.Games", .{own}));
         try g.print(
             \\
             \\/// <summary>{s}'s games by their schema, like wraith.json's, to switch on.</summary>
-            \\public static class {s}Games
+            \\public static class Games
             \\{{
             \\    /// <summary>The game whose schema is <paramref name="schema"/>, like "{s}".</summary>
             \\    public static {s}? Of(string schema) => System.Enum.TryParse<{s}>(schema, out var game) && game.ToString() == schema ? game : null;
@@ -684,7 +686,7 @@ const Gen = struct {
             \\    public static int? PointerSize({s} game) => game switch
             \\    {{
             \\
-        , .{ f.name, name, f.games[0].name, name, name, name });
+        , .{ f.name, f.games[0].name, name, name, name });
         for (f.games) |game| if (game.pointer_size) |size| try g.print("        {s}.{s} => {d},\n", .{ name, game.name, size });
         try g.print(
             \\        _ => null,
@@ -1974,10 +1976,10 @@ test "a family's games, to switch on" {
     try write(std.testing.allocator, parsed.schema, &out.writer, .{}, &diag);
     const text = out.written();
     for ([_][]const u8{
-        "public enum F\n{\n    Old,\n    Kai,\n}",
-        "public static class FGames",
-        "public static F? Of(string schema) => System.Enum.TryParse<F>(schema, out var game) && game.ToString() == schema ? game : null;",
-        "F.Old => 4,",
+        "public enum Game\n{\n    Old,\n    Kai,\n}",
+        "public static class Games",
+        "public static Game? Of(string schema) => System.Enum.TryParse<Game>(schema, out var game) && game.ToString() == schema ? game : null;",
+        "Game.Old => 4,",
         "public static class Has",
     }) |part| if (std.mem.indexOf(u8, text, part) == null) {
         std.debug.print("missing:\n{s}\n\nin:\n{s}\n", .{ part, text });

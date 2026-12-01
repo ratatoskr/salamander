@@ -374,10 +374,16 @@ pub const Family = struct {
         at: Pos = 0,
     };
 
-    /// A game's namespace, like `Cs3`. In `buf`.
+    /// Its own namespace, like `Ed8`, which its games' are in.
+    pub fn ownNamespace(f: Family, buf: []u8) []const u8 {
+        if (f.namespace.len == 0) return f.name;
+        return std.fmt.bufPrint(buf, "{s}.{s}", .{ f.namespace, f.name }) catch f.name;
+    }
+
+    /// A game's namespace, like `Ed8.Cs3`. In `buf`.
     pub fn namespaceOf(f: Family, buf: []u8, game: Game) []const u8 {
-        if (f.namespace.len == 0) return game.name;
-        return std.fmt.bufPrint(buf, "{s}.{s}", .{ f.namespace, game.name }) catch game.name;
+        if (f.namespace.len == 0) return std.fmt.bufPrint(buf, "{s}.{s}", .{ f.name, game.name }) catch game.name;
+        return std.fmt.bufPrint(buf, "{s}.{s}.{s}", .{ f.namespace, f.name, game.name }) catch game.name;
     }
 
     /// Whether this build has the game, by pointer size.

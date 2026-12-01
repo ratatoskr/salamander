@@ -673,15 +673,15 @@ test "a family's games each get its declarations, with their own values" {
     var parsed = try parseTest(family_sal, options);
     defer parsed.deinit();
     const s = parsed.schema;
-    try testing.expectEqual(0x38, offsetOf(s, "Cs3.Camera", "fov"));
-    try testing.expectEqual(0x40, offsetOf(s, "Cs4.Camera", "fov"));
-    try testing.expectEqual(0x90, offsetOf(s, "Cs4.Camera", "goal_fov"));
+    try testing.expectEqual(0x38, offsetOf(s, "Ed8.Cs3.Camera", "fov"));
+    try testing.expectEqual(0x40, offsetOf(s, "Ed8.Cs4.Camera", "fov"));
+    try testing.expectEqual(0x90, offsetOf(s, "Ed8.Cs4.Camera", "goal_fov"));
     // Names resolve in the game's own namespace
-    try testing.expectEqualStrings("Cs4.Party", s.findField(s.findType("Cs4.Camera").?, "party").?.type.pointer.named);
-    try testing.expect(s.findType("Cs3.Minimap") != null);
+    try testing.expectEqualStrings("Ed8.Cs4.Party", s.findField(s.findType("Ed8.Cs4.Camera").?, "party").?.type.pointer.named);
+    try testing.expect(s.findType("Ed8.Cs3.Minimap") != null);
     // Cs1 is x86, so this build drops it
-    try testing.expect(s.findType("Cs1.Camera") == null);
-    try testing.expectEqual(Schema.Conv.c, s.findFunction("Cs3.Camera.apply").?.method.signature.conv);
+    try testing.expect(s.findType("Ed8.Cs1.Camera") == null);
+    try testing.expectEqual(Schema.Conv.c, s.findFunction("Ed8.Cs3.Camera.apply").?.method.signature.conv);
 
     const f = s.findFamily("Ed8").?;
     try testing.expectEqual(3, f.games.len);
@@ -698,7 +698,7 @@ test "a family's games each get its declarations, with their own values" {
     try testing.expect(!has.in(f.games[0].names, "Minimap"));
     try testing.expect(has.in(f.games[2].names, "Minimap"));
     try testing.expect(has.in(f.games[2].members, "Camera.goal_fov"));
-    try testing.expectEqualStrings("Cs4", s.gameOf("Cs4.Camera").?.game.name);
+    try testing.expectEqualStrings("Cs4", s.gameOf("Ed8.Cs4.Camera").?.game.name);
 }
 
 test "a family's x86 games, and their methods taking this in ecx" {
@@ -707,17 +707,17 @@ test "a family's x86 games, and their methods taking this in ecx" {
     var parsed = try parseTest(family_sal, options);
     defer parsed.deinit();
     const s = parsed.schema;
-    try testing.expectEqual(0x34, offsetOf(s, "Cs1.Camera", "fov"));
-    try testing.expect(s.findField(s.findType("Cs1.Camera").?, "goal_fov") == null);
-    try testing.expect(s.findType("Cs1.Minimap") == null);
-    try testing.expect(s.findType("Cs3.Camera") != null);
-    try testing.expectEqual(0x8, s.findType("Cs1.Party").?.size);
-    const apply = s.findFunction("Cs1.Camera.apply").?.method;
+    try testing.expectEqual(0x34, offsetOf(s, "Ed8.Cs1.Camera", "fov"));
+    try testing.expect(s.findField(s.findType("Ed8.Cs1.Camera").?, "goal_fov") == null);
+    try testing.expect(s.findType("Ed8.Cs1.Minimap") == null);
+    try testing.expect(s.findType("Ed8.Cs3.Camera") != null);
+    try testing.expectEqual(0x8, s.findType("Ed8.Cs1.Party").?.size);
+    const apply = s.findFunction("Ed8.Cs1.Camera.apply").?.method;
     try testing.expectEqual(Schema.Conv.thiscall, apply.signature.conv);
     // Cs1's own Str stands in for the family's Sig
     try testing.expectEqual(1, apply.annotations.len);
     try testing.expectEqualStrings("Str", apply.annotations[0].name);
-    try testing.expectEqualStrings("Sig", s.findFunction("Cs3.Camera.apply").?.method.annotations[0].name);
+    try testing.expectEqualStrings("Sig", s.findFunction("Ed8.Cs3.Camera.apply").?.method.annotations[0].name);
 }
 
 test "a family can be used from another file, and namespaces can be for one pointer size" {
@@ -730,7 +730,7 @@ test "a family can be used from another file, and namespaces can be for one poin
     defer testing.allocator.free(text);
     var parsed = try parseTest(text, .{ .pointer_size = 8 });
     defer parsed.deinit();
-    try testing.expectEqual(0x20, offsetOf(parsed.schema, "Kuro.Camera", "fov"));
+    try testing.expectEqual(0x20, offsetOf(parsed.schema, "Trails.Kuro.Camera", "fov"));
     try testing.expect(parsed.schema.findType("Old.Camera") == null);
     var x86 = try parseTest(text, .{ .pointer_size = 4 });
     defer x86.deinit();
@@ -738,10 +738,23 @@ test "a family can be used from another file, and namespaces can be for one poin
     try testing.expectEqual(Schema.Conv.cdecl, x86.schema.findFunction("Old.Camera.reset").?.method.signature.conv);
 }
 
+test "families' games are in their family's namespace, so two can have the same games" {
+    const files = [_]schema.File{
+        .{ .name = "fdk/family.sal", .text = "family Fdk { Kai, Kuro }\nstruct Camera { [Kai: 0x10, Kuro: 0x20] f32 fov; }" },
+        .{ .name = "trails.sal", .text = "family Trails { Kai, Kuro }\nstruct Camera { [0x30] f32 fov; }" },
+    };
+    const text = try schema.bundle(testing.allocator, &files);
+    defer testing.allocator.free(text);
+    var parsed = try parseTest(text, .{ .namespace = "Trails", .file_namespaces = &.{.{ .prefix = "fdk/", .namespace = "Fdk" }} });
+    defer parsed.deinit();
+    try testing.expectEqual(0x20, offsetOf(parsed.schema, "Fdk.Kuro.Camera", "fov"));
+    try testing.expectEqual(0x30, offsetOf(parsed.schema, "Trails.Kuro.Camera", "fov"));
+}
+
 test "family mistakes name the game" {
     const cases = [_]struct { []const u8, []const u8 }{
-        .{ "family F { A, B } struct S { [0x0] u32 x; [0x2, B: 0x4] u16 y; }", "A.S.y at 0x2 overlaps x" },
-        .{ "family F { A, B } struct S { [0x0] u32 x; [A: 0x4, B: 0x2] u16 y; }", "B.S.y at 0x2 overlaps x" },
+        .{ "family F { A, B } struct S { [0x0] u32 x; [0x2, B: 0x4] u16 y; }", "F.A.S.y at 0x2 overlaps x" },
+        .{ "family F { A, B } struct S { [0x0] u32 x; [A: 0x4, B: 0x2] u16 y; }", "F.B.S.y at 0x2 overlaps x" },
         .{ "family F { A, B } struct S { [C: 0x4] u32 x; }", "F has no game C" },
         .{ "struct S { [A: 0x4] u32 x; }", "only go in a family" },
         .{ "family F { A } family F { B }", "already a family F" },

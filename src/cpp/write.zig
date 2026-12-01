@@ -428,9 +428,11 @@ const Gen = struct {
         try g.print("\n#endif\n", .{});
     }
 
-    /// A family's games as an enum, and `Cs3::has::Camera_fov` for each name any of them has, so a name none has doesn't compile.
+    /// A family's games as `Ed8::Game`, and `Ed8::Cs3::has::Camera_fov` for each name any of them has, so a name none has doesn't compile.
     fn family(g: *Gen, f: Schema.Family) Error!void {
-        const full = if (f.namespace.len > 0) try g.fmt("{s}.{s}", .{ f.namespace, f.name }) else f.name;
+        var own_buf: [256]u8 = undefined;
+        const own = try g.a.dupe(u8, f.ownNamespace(&own_buf));
+        const full = try g.fmt("{s}.Game", .{own});
         const e = try g.enterFor(full);
         try g.print("\n// The games family {s} covers\nenum class {s} {{", .{ f.name, e });
         for (f.games, 0..) |game, i| try g.print("{s}{s}", .{ if (i > 0) ", " else " ", game.name });
@@ -458,10 +460,11 @@ const Gen = struct {
             for (has) |h| try g.print("        static constexpr bool {s} = {s};\n", .{ h.key, if (h.in[i]) "true" else "false" });
             try g.print("    }};\n}};\n", .{});
         }
-        _ = try g.enterFor(full);
-        try g.print("\n// {s}'s games this build has, see wraith::MultiGame\nusing {s}_games = ::sal::TypeList<", .{ f.name, e });
+        const games = try g.enterFor(try g.fmt("{s}.games", .{own}));
+        try g.print("\n// {s}'s games this build has, see wraith::MultiGame\nusing {s} = ::sal::TypeList<", .{ f.name, games });
         for (built.items, 0..) |q, i| try g.print("{s}{s}", .{ if (i > 0) ", " else "", q });
-        try g.print(">;\n// Each of its games, with the pointer size it's only built for, else 0\ninline constexpr ::sal::FamilyGame {s}_all[] = {{", .{e});
+        const all = try g.enterFor(try g.fmt("{s}.all", .{own}));
+        try g.print(">;\n// Each of its games, with the pointer size it's only built for, else 0\ninline constexpr ::sal::FamilyGame {s}[] = {{", .{all});
         for (f.games, 0..) |game, i| try g.print("{s}{{\"{s}\", {d}}}", .{ if (i > 0) ", " else " ", game.name, game.pointer_size orelse 0 });
         try g.print(" }};\n", .{});
     }

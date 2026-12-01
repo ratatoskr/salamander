@@ -17,4 +17,4 @@ _Static_assert(built_games == (sizeof(void *) == 8 ? 2 : 3), "the games this bui
 enum { x86_only = 0 Trails_EACH_ALL(NEEDS) };
 _Static_assert(x86_only == 1, "Old is x86 only");
 
-size_t c_family_kuro_fov(void) { return Kuro_camera_fov_at() + (Kuro_has_Minimap ? 0 : 1000) + Kai_camera_fov_at() * 0; }
+size_t c_family_kuro_fov(void) { return Trails_Kuro_camera_fov_at() + (Trails_Kuro_has_Minimap ? 0 : 1000) + Trails_Kai_camera_fov_at() * 0; }

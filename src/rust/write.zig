@@ -569,9 +569,10 @@ const Gen = struct {
         try g.finish();
     }
 
-    /// A family's games as an enum, and `cs3::has::Camera_fov` for each name any of them has, so a name none has doesn't compile.
+    /// A family's games as `ed8::Game`, and `ed8::cs3::has::Camera_fov` for each name any of them has, so a name none has doesn't compile.
     fn family(g: *Gen, f: Schema.Family) Error!void {
-        const full = if (f.namespace.len > 0) try g.fmt("{s}.{s}", .{ f.namespace, f.name }) else f.name;
+        var own_buf: [256]u8 = undefined;
+        const full = try g.fmt("{s}.Game", .{f.ownNamespace(&own_buf)});
         const sc = try g.enterFor(full);
         try g.print("\n/// The games family {s} covers.\n{s}#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]\npub enum {s} {{\n", .{ f.name, caseAllow(sc.leaf), sc.leaf });
         for (f.games) |game| try g.print("    {s},\n", .{game.name});
@@ -1409,11 +1410,11 @@ test "a family's games each get a module, and a macro writes code once for each"
     const text = try writeFor("family F { Old [X86], Kai, Kuro } struct Camera { f32 fov; } [Only(Kuro)] struct Minimap { u32 zoom; }", .{});
     defer std.testing.allocator.free(text);
     try expectParts(text, &.{
-        "pub enum F {\n    Old,\n    Kai,\n    Kuro,\n}",
+        "pub enum Game {\n    Old,\n    Kai,\n    Kuro,\n}",
         "\"Kuro\" => Some(Self::Kuro),",
         "Self::Old => Some(4),",
         "macro_rules! f_with_game {",
-        "use $($root)::+::kai as $g;",
+        "use $($root)::+::f::kai as $g;",
         "(Minimap => $d b:block) => { () };",
         "(Minimap => $d b:block) => { $d b };",
         "pub mod has {",

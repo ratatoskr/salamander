@@ -528,7 +528,8 @@ const Parser = struct {
         const names = try p.arena.alloc(GameNames, family.games.len);
         @memset(names, .{});
         try p.family_names.append(p.arena, names);
-        for (family.games) |g| try p.declareNamespace(try p.qualify(outer, g.name));
+        const own = try p.qualify(outer, n);
+        for (family.games) |g| try p.declareNamespace(try p.qualify(own, g.name));
     }
 
     /// `family Ed8 { .. }` or `family Ed8;`, which puts the rest of the file in it.
@@ -1064,7 +1065,7 @@ const Parser = struct {
             for (family.games, 0..) |g, i| {
                 p.tok = start;
                 p.game = @intCast(i);
-                p.ns = try p.qualify(family.namespace, g.name);
+                p.ns = try p.qualify(try p.qualify(family.namespace, family.name), g.name);
                 try p.declaration(&l);
             }
             p.game = null;

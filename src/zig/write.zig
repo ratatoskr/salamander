@@ -172,26 +172,35 @@ const Gen = struct {
             if (g.isRecord(sub) or contains(subs.items, sub)) continue;
             try subs.append(g.a, sub);
         }
-        // A family's games each have a namespace, even an empty one
-        for (g.s.families) |f| for (f.games) |game| {
-            if (!Schema.Family.builds(game, g.s.pointer_size)) continue;
-            const ns = try g.gameNamespace(f, game);
-            if (!std.mem.eql(u8, ns[0 .. lastDot(ns) orelse 0], path) or contains(subs.items, ns)) continue;
-            try subs.append(g.a, ns);
-        };
+        // A family has a namespace, with one in it for each of its games, even an empty one
+        for (g.s.families) |f| {
+            const own = try g.familyNamespace(f);
+            if (std.mem.eql(u8, own[0 .. lastDot(own) orelse 0], path) and !contains(subs.items, own)) try subs.append(g.a, own);
+            for (f.games) |game| {
+                if (!Schema.Family.builds(game, g.s.pointer_size)) continue;
+                const ns = try g.gameNamespace(f, game);
+                if (!std.mem.eql(u8, ns[0 .. lastDot(ns) orelse 0], path) or contains(subs.items, ns)) continue;
+                try subs.append(g.a, ns);
+            }
+        }
         const inner = try std.fmt.allocPrint(g.a, "{s}    ", .{indent});
         if (path.len > 0 and !g.isRecord(path)) try g.namespaceCode(path, indent);
+        for (g.s.families) |f| if (std.mem.eql(u8, try g.familyNamespace(f), path)) {
+            if (names) |list| for ([_][]const u8{ "Game", "pointer_sizes", "Of", "has", "names", "members" }) |n| try g.claim(list, path, n);
+            try g.familyDef(f, indent);
+        };
         if (g.s.gameOf(try std.fmt.allocPrint(g.a, "{s}.x", .{path}))) |found| if (std.mem.eql(u8, try g.gameNamespace(found.family.*, found.game.*), path)) {
             if (names) |list| for ([_][]const u8{ "family", "game", "has" }) |n| try g.claim(list, path, n);
+            const fam = try g.familyNamespace(found.family.*);
             try w.print(
-                \\{s}pub const family = generated.{f};
-                \\{s}pub const game: generated.{f}.Game = .{f};
+                \\{s}pub const family = generated.{s};
+                \\{s}pub const game: generated.{s}.Game = .{f};
                 \\{s}/// Whether this game has `decl`, or its `member` unless that's null. Names no game has don't compile.
                 \\{s}pub inline fn has(comptime decl: @TypeOf(.enum_literal), comptime member: anytype) bool {{
-                \\{s}    return comptime generated.{f}.has(.{f}, decl, member);
+                \\{s}    return comptime generated.{s}.has(.{f}, decl, member);
                 \\{s}}}
                 \\
-            , .{ indent, id(found.family.name), indent, id(found.family.name), id(found.game.name), indent, indent, indent, id(found.family.name), id(found.game.name), indent });
+            , .{ indent, fam, indent, fam, id(found.game.name), indent, indent, indent, fam, id(found.game.name), indent });
         };
         for (subs.items) |sub| {
             const seg = sub[if (lastDot(sub)) |d| d + 1 else 0..];
@@ -202,60 +211,73 @@ const Gen = struct {
         }
     }
 
+    fn familyNamespace(g: *Gen, f: Schema.Family) Error![]const u8 {
+        var buf: [256]u8 = undefined;
+        return g.a.dupe(u8, f.ownNamespace(&buf));
+    }
+
     fn gameNamespace(g: *Gen, f: Schema.Family, game: Schema.Family.Game) Error![]const u8 {
         var buf: [256]u8 = undefined;
         return g.a.dupe(u8, f.namespaceOf(&buf, game));
     }
 
-    /// A family's games, each one's namespace in this build, and `has`, which checks a name against them all.
-    fn familyDef(g: *Gen, f: Schema.Family) Error!void {
-        const w = g.w;
-        try w.print("\n/// The games family {s} covers.\npub const {f} = struct {{\n    pub const Game = enum {{", .{ f.name, id(f.name) });
+    /// A family's games, each one's namespace in this build, and `has`, which checks a name against them all. In its namespace.
+    fn familyDef(g: *Gen, f: Schema.Family, indent: []const u8) Error!void {
+        var out: std.Io.Writer.Allocating = .init(g.a);
+        const w = &out.writer;
+        try w.print("/// The games family {s} covers.\npub const Game = enum {{", .{f.name});
         for (f.games, 0..) |game, i| try w.print("{s}{f}", .{ if (i > 0) ", " else " ", id(game.name) });
-        try w.writeAll(" };\n    /// Each game's pointer size, null for either.\n    pub const pointer_sizes = [_]?u8{");
+        try w.writeAll(" };\n/// Each game's pointer size, null for either.\npub const pointer_sizes = [_]?u8{");
         for (f.games, 0..) |game, i| {
             try w.writeAll(if (i > 0) ", " else " ");
             if (game.pointer_size) |size| try w.print("{d}", .{size}) else try w.writeAll("null");
         }
-        try w.writeAll(" };\n\n    /// A game's namespace, or void in a build for the other pointer size.\n    pub fn Of(comptime game: Game) type {\n        return switch (game) {\n");
+        try w.writeAll(" };\n\n/// A game's namespace, or void in a build for the other pointer size.\npub fn Of(comptime game: Game) type {\n    return switch (game) {\n");
         for (f.games) |game| {
             if (Schema.Family.builds(game, g.s.pointer_size)) {
                 const ns = try g.gameNamespace(f, game);
-                try w.print("            .{f} => generated.{s},\n", .{ id(game.name), ns });
-            } else try w.print("            .{f} => void,\n", .{id(game.name)});
+                try w.print("        .{f} => generated.{s},\n", .{ id(game.name), ns });
+            } else try w.print("        .{f} => void,\n", .{id(game.name)});
         }
-        try w.writeAll("        };\n    }\n\n");
+        try w.writeAll("    };\n}\n\n");
         for ([_][]const u8{ "names", "members" }) |which| {
-            try w.print("    const {s} = [_][]const []const u8{{\n", .{which});
+            try w.print("const {s} = [_][]const []const u8{{\n", .{which});
             for (f.games) |game| {
-                try w.writeAll("        &.{");
+                try w.writeAll("    &.{");
                 const list = if (which[0] == 'n') game.names else game.members;
                 for (list, 0..) |n, i| try w.print("{s}\"{s}\"", .{ if (i > 0) ", " else " ", n });
                 try w.writeAll(if (list.len > 0) " },\n" else "},\n");
             }
-            try w.writeAll("    };\n");
+            try w.writeAll("};\n");
         }
         try w.print(
             \\
-            \\    /// Whether `game` has `decl`, or its `member` unless that's null. Names no game has don't compile.
-            \\    pub inline fn has(comptime game: Game, comptime decl: @TypeOf(.enum_literal), comptime member: anytype) bool {{
-            \\        return comptime blk: {{
-            \\            @setEvalBranchQuota(1_000_000);
-            \\            const whole = @TypeOf(member) == @TypeOf(null);
-            \\            const full = if (whole) @tagName(decl) else @tagName(decl) ++ "." ++ @tagName(member);
-            \\            const lists = if (whole) &names else &members;
-            \\            var anywhere = false;
-            \\            for (lists, 0..) |list, i| for (list) |n| if (std.mem.eql(u8, n, full)) {{
-            \\                if (i == @intFromEnum(game)) break :blk true;
-            \\                anywhere = true;
-            \\            }};
-            \\            if (!anywhere) @compileError("no game in {s} has " ++ full);
-            \\            break :blk false;
+            \\/// Whether `game` has `decl`, or its `member` unless that's null. Names no game has don't compile.
+            \\pub inline fn has(comptime game: Game, comptime decl: @TypeOf(.enum_literal), comptime member: anytype) bool {{
+            \\    return comptime blk: {{
+            \\        @setEvalBranchQuota(1_000_000);
+            \\        const whole = @TypeOf(member) == @TypeOf(null);
+            \\        const full = if (whole) @tagName(decl) else @tagName(decl) ++ "." ++ @tagName(member);
+            \\        const lists = if (whole) &names else &members;
+            \\        var anywhere = false;
+            \\        for (lists, 0..) |list, i| for (list) |n| if (std.mem.eql(u8, n, full)) {{
+            \\            if (i == @intFromEnum(game)) break :blk true;
+            \\            anywhere = true;
             \\        }};
-            \\    }}
-            \\}};
+            \\        if (!anywhere) @compileError("no game in {s} has " ++ full);
+            \\        break :blk false;
+            \\    }};
+            \\}}
             \\
         , .{f.name});
+        var lines = std.mem.splitScalar(u8, out.written(), '\n');
+        while (lines.next()) |line| {
+            if (line.len == 0) {
+                if (lines.peek() != null) try g.w.writeAll("\n");
+                continue;
+            }
+            try g.w.print("{s}{s}\n", .{ indent, line });
+        }
     }
 
     fn isLifted(g: *const Gen, n: []const u8) bool {
@@ -387,7 +409,6 @@ const Gen = struct {
         if (hasGameCode(s)) try g.claim(&g.top, "", "resolve");
         try g.claim(&g.top, "", "raw");
         try g.claim(&g.top, "", "generated");
-        for (s.families) |f| try g.claim(&g.top, "", f.name);
         try g.findMembers();
         try g.findLifted();
 
@@ -428,7 +449,6 @@ const Gen = struct {
         if (s.impls.len > 0) try g.impls();
         try g.globals();
         if (g.finds.items.len > 0) try g.resolveFn();
-        for (s.families) |f| try g.familyDef(f);
         if (g.members.items.len > 0 or s.families.len > 0) {
             try g.w.writeAll("\n// Namespaces, with what's in them\n");
             try g.namespaceMembers("", "", null);
