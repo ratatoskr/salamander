@@ -340,6 +340,8 @@ pub const Struct = struct {
     methods: []const Method = &.{},
     /// Globals that belong with it, like `Player.instance`.
     statics: []const Static = &.{},
+    /// Values that belong with it, like `Status.add_hp`.
+    constants: []const Constant = &.{},
     /// Set when it's a tagged union, `union Shape : Kind { ... }`, laid out as its `tag` then a `payload` union.
     tagged: ?Tagged = null,
 };
@@ -769,8 +771,13 @@ pub fn findTrait(s: Schema, name: []const u8) ?*const Trait {
     return null;
 }
 
+/// A top-level constant, or a struct's like `Status.add_hp`.
 pub fn findConstant(s: Schema, name: []const u8) ?*const Constant {
     for (s.constants) |*c| if (std.mem.eql(u8, c.name, name)) return c;
+    const dot = std.mem.lastIndexOfScalar(u8, name, '.') orelse return null;
+    const t = s.findType(name[0..dot]) orelse return null;
+    if (t.kind != .@"struct") return null;
+    for (t.kind.@"struct".constants) |*c| if (std.mem.eql(u8, c.name, name[dot + 1 ..])) return c;
     return null;
 }
 

@@ -276,6 +276,7 @@ const Gen = struct {
             }
         };
         for (s.constants) |k| if (!g.aliased(k.at)) try g.claim(try g.name(k.name));
+        for (s.types) |t| if (t.kind == .@"struct" and !g.aliased(t.at)) for (t.kind.@"struct".constants) |k| try g.claim(try g.name((try g.memberConstant(t.name, k)).name));
         for (s.types) |t| if (t.kind == .@"struct" and !g.aliased(t.at)) for (t.kind.@"struct".methods) |m| {
             for (m.signature.params) |p| try g.collect(p.type, try g.fmt("{s}_{s}_{s}", .{ t.name, m.name, p.name }));
             try g.collect(m.signature.ret, try g.fmt("{s}_{s}", .{ t.name, m.name }));
@@ -307,6 +308,7 @@ const Gen = struct {
         for (s.types) |*t| if (!g.aliased(t.at) and t.kind == .bitfield) try g.bitfieldDef(t, t.kind.bitfield);
         if (s.constants.len > 0) try g.print("\n", .{});
         for (s.constants) |k| if (!g.aliased(k.at)) try g.constant(k);
+        for (s.types) |t| if (t.kind == .@"struct" and !g.aliased(t.at)) for (t.kind.@"struct".constants) |k| try g.constant(try g.memberConstant(t.name, k));
 
         // Guarded, since a header this one includes can have the same one
         for (g.slices.items) |x| try g.print("\n#ifndef SAL_HAVE_{s}\n#define SAL_HAVE_{s}\ntypedef struct {s} {{\n    const {s};\n    uintptr_t len;\n}} {s};\n#endif\n", .{ x.name, x.name, x.name, try g.decl(x.ref, "*ptr"), x.name });
@@ -582,6 +584,13 @@ const Gen = struct {
         return .{ .name = try g.fmt("{s}_name", .{try g.name(full)}), .type = try g.decl(v.type, "") };
     }
 
+    /// A struct's constant as a top-level one, like `Status_add_hp`.
+    fn memberConstant(g: *Gen, owner: []const u8, k: Schema.Constant) Error!Schema.Constant {
+        var out = k;
+        out.name = try g.fmt("{s}.{s}", .{ owner, k.name });
+        return out;
+    }
+
     /// A `#define` of its type.
     fn constantDecl(g: *Gen, k: Schema.Constant) Error!lang.Decl {
         const t: []const u8 = switch (k.value) {
@@ -721,8 +730,8 @@ pub const Names = struct {
         return try n.g.staticDecl(if (in) |t| try n.g.fmt("{s}.{s}", .{ t.name, v.name }) else v.name, v.*);
     }
 
-    pub fn constant(n: *const Names, c: *const Schema.Constant) Error!?lang.Decl {
-        return try n.g.constantDecl(c.*);
+    pub fn constant(n: *const Names, in: ?*const Schema.Type, c: *const Schema.Constant) Error!?lang.Decl {
+        return try n.g.constantDecl(if (in) |t| try n.g.memberConstant(t.name, c.*) else c.*);
     }
 };
 

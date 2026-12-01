@@ -65,6 +65,12 @@ opaque Handle;
 fn bool Visitor(u32 n);
 
 struct Hooks {
+    // Its own constants
+    const u32 slots = 2;
+    const f32 scale = 0.5;
+    const string label = "hooks";
+    const bool on = true;
+
     Visitor visit;
     ?Visitor maybe;
     Handle* handle;

@@ -670,12 +670,13 @@ fn callDeclared(b: *Binder, name: []const u8, this: ?usize, args: []const Value)
 
 pub const schema_module = "schema";
 
-/// Structs, top-level functions and top namespaces. Top-level statics are only on the default export, which reads them live.
+/// Structs, top-level functions and constants, and top namespaces. Top-level statics are only on the default export, which reads them live.
 pub fn schemaExports(b: *Binder, out: *std.ArrayList([:0]const u8), a: std.mem.Allocator) error{OutOfMemory}!void {
     var it = b.core.declaring();
     while (it.next()) |s| {
         for (s.types) |t| if ((t.kind == .@"struct" or t.kind == .@"enum") and !t.nested) try addExport(out, a, t.name);
         for (s.functions) |f| try addExport(out, a, f.name);
+        for (s.constants) |k| try addExport(out, a, k.name);
     }
 }
 
@@ -743,6 +744,7 @@ fn fillSchema(b: *Binder, all: Value, s: Schema) convert.Error!void {
         if (s.findFunction(std.fmt.bufPrint(&buf, "{s}.at", .{t.name}) catch continue) == null)
             qjs.set(ctx, class, "at", try b.classAt(t.name));
         const st = t.kind.@"struct";
+        for (st.constants) |*k| qjs.set(ctx, class, k.name, constantValue(ctx, k));
         for (st.methods) |m| if (m.virtual == null) {
             const full = std.fmt.bufPrint(&buf, "{s}.{s}", .{ t.name, m.name }) catch continue;
             try b.addressIn(class, m.name, full);
@@ -764,6 +766,11 @@ fn fillSchema(b: *Binder, all: Value, s: Schema) convert.Error!void {
         try b.declaredStatic(in, leaf, v.name);
         try b.addressIn(in, leaf, v.name);
     }
+    for (s.constants) |*k| {
+        const in, const leaf = try b.namespaceIn(all, k.name);
+        defer c.JS_FreeValue(ctx, in);
+        qjs.set(ctx, in, leaf, constantValue(ctx, k));
+    }
     // Each game's `has`, like `Cs3.has.Camera_fov`
     for (s.families) |f| for (f.games) |game| {
         if (!Schema.Family.builds(game, s.pointer_size)) continue;
@@ -775,6 +782,23 @@ fn fillSchema(b: *Binder, all: Value, s: Schema) convert.Error!void {
             const k = flatKey(&key, n) orelse continue;
             qjs.set(ctx, has, k, c.JS_NewBool(ctx, listed(if (members) game.members else game.names, n)));
         };
+    };
+}
+
+/// A constant's value. Whole numbers past what a double holds exactly are BigInts.
+fn constantValue(ctx: *qjs.Context, k: *const Schema.Constant) Value {
+    return switch (k.value) {
+        .int => |n| if (k.type.prim.isFloat())
+            c.JS_NewFloat64(ctx, @floatFromInt(n))
+        else if (@abs(n) <= (1 << 53))
+            c.JS_NewInt64(ctx, @intCast(n))
+        else if (n < 0)
+            c.JS_NewBigInt64(ctx, @intCast(n))
+        else
+            c.JS_NewBigUint64(ctx, @intCast(n)),
+        .float => |f| c.JS_NewFloat64(ctx, f),
+        .bool => |v| c.JS_NewBool(ctx, v),
+        .string => |v| qjs.string(ctx, v),
     };
 }
 

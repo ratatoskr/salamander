@@ -83,7 +83,7 @@ const Gen = struct {
 
         try g.j.objectField("constants");
         try g.j.beginArray();
-        for (g.s.constants) |*c| try g.constant(c);
+        for (g.s.constants) |*c| try g.constant(c, null);
         try g.j.endArray();
 
         try g.j.objectField("functions");
@@ -250,6 +250,12 @@ const Gen = struct {
                     for (st.statics) |*v| try g.static(v, t);
                     try g.j.endArray();
                 }
+                if (st.constants.len > 0) {
+                    try g.j.objectField("constants");
+                    try g.j.beginArray();
+                    for (st.constants) |*c| try g.constant(c, t);
+                    try g.j.endArray();
+                }
             },
             .@"enum" => |e| {
                 try g.field("backing", @tagName(e.backing));
@@ -345,7 +351,8 @@ const Gen = struct {
         try g.j.endObject();
     }
 
-    fn constant(g: *Gen, c: *const Schema.Constant) Error!void {
+    /// A constant, a struct's when `in` is set.
+    fn constant(g: *Gen, c: *const Schema.Constant, in: ?*const Schema.Type) Error!void {
         try g.j.beginObject();
         try g.names(c.name);
         try g.place(c.at);
@@ -357,7 +364,7 @@ const Gen = struct {
             inline .float, .bool, .string => |v| try g.j.write(v),
         }
         try g.annotations(c.annotations);
-        try g.spell("constant", .{c});
+        try g.spell("constant", .{ in, c });
         try g.j.endObject();
     }
 

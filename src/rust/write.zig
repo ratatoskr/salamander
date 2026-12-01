@@ -757,14 +757,30 @@ const Gen = struct {
         _ = try g.enterFor(k.name);
         const d = try g.constantDecl(k);
         try g.claim(d.name);
+        try g.print("{s} = {s};\n", .{ d.text.?, try g.constantValue(k) });
+    }
+
+    fn constantValue(g: *Gen, k: Schema.Constant) Error![]const u8 {
         const p = k.type.prim;
-        const value = switch (k.value) {
+        return switch (k.value) {
             .int => |v| if (p.isFloat()) try g.fmt("{d}_{s}", .{ v, @tagName(p) }) else try g.fmt("{d}", .{v}),
             .float => |v| try g.fmt("{d}_{s}", .{ v, @tagName(p) }),
             .bool => |v| try g.fmt("{}", .{v}),
             .string => |v| try g.fmt("\"{s}\"", .{v}),
         };
-        try g.print("{s} = {s};\n", .{ d.text.?, value });
+    }
+
+    /// A struct's constants, like `impl Status { pub const ADD_HP: u32 = 8; }`.
+    fn implConstants(g: *Gen, t: *const Schema.Type, n: []const u8) Error!void {
+        const ks = t.kind.@"struct".constants;
+        if (ks.len == 0) return;
+        try g.print("\nimpl {s} {{\n", .{n});
+        for (ks) |k| {
+            const d = try g.constantDecl(k);
+            const ty = if (k.value == .string) "&'static str" else d.type.?;
+            try g.print("    pub const {s}: {s} = {s};\n", .{ d.name, ty, try g.constantValue(k) });
+        }
+        try g.print("}}\n", .{});
     }
 
     fn opaqueDef(g: *Gen, t: *const Schema.Type) Error!void {
@@ -781,6 +797,7 @@ const Gen = struct {
         // Nothing known inside, so it's only ever behind a pointer
         if (t.size == 0) {
             try g.print("\n{s}#[repr(C)]\npub struct {s} {{\n    _opaque: [u8; 0],\n}}\n", .{ caseAllow(n), n });
+            if (t.kind == .@"struct") try g.implConstants(t, n);
             return;
         }
         const is_union = t.kind == .@"union";
@@ -821,6 +838,7 @@ const Gen = struct {
             try g.print("const _: () = assert!(::core::mem::offset_of!({s}, {s}) == 0x{x}, \"{s}.{s}'s offset\");\n", .{ n, try g.field(f.name), f.offset, t.name, f.name });
         };
         if (t.kind == .@"struct") if (t.kind.@"struct".tagged) |tg| try g.taggedImpl(n, tg);
+        if (t.kind == .@"struct") try g.implConstants(t, n);
     }
 
     /// For each member: what it holds if the tag says it's that one, and `of_` ones that make one.
@@ -1272,8 +1290,10 @@ pub const Names = struct {
         return n.tidy(try n.top().staticDecl(in, v.*));
     }
 
-    pub fn constant(n: *const Names, c: *const Schema.Constant) Error!?lang.Decl {
-        return n.tidy(try n.top().constantDecl(c.*));
+    pub fn constant(n: *const Names, in: ?*const Schema.Type, c: *const Schema.Constant) Error!?lang.Decl {
+        var d = try n.top().constantDecl(c.*);
+        if (in) |t| d.path = try n.top().fmt("{s}::{s}", .{ try n.top().qual(t.name), d.name });
+        return n.tidy(d);
     }
 };
 

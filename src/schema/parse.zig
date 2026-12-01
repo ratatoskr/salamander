@@ -1167,6 +1167,7 @@ const Parser = struct {
         for (st.fields) |f| try names.members.append(p.arena, try p.dotted(leaf, f.name));
         for (st.methods) |m| try names.members.append(p.arena, try p.dotted(leaf, m.name));
         for (st.statics) |v| try names.members.append(p.arena, try p.dotted(leaf, v.name));
+        for (st.constants) |k| try names.members.append(p.arena, try p.dotted(leaf, k.name));
     }
 
     fn declarationBody(p: *P, l: *Lists, a: Anns) Error!void {
@@ -1204,7 +1205,7 @@ const Parser = struct {
         } else if (p.isKeyword("impl")) {
             try l.impls.append(p, try p.implDef(a));
         } else if (p.isKeyword("const")) {
-            try l.constants.append(p, try p.constDef(a));
+            try l.constants.append(p, try p.constDef(a, true));
         } else if (p.isKeyword("file")) {
             // The next file in a bundle, with its own `use`s
             try p.allow(a, &.{}, "a file");
@@ -1278,9 +1279,16 @@ const Parser = struct {
         var fields: List(Schema.Field) = .{};
         var methods: List(Schema.Method) = .{};
         var statics: List(Schema.Static) = .{};
+        var constants: List(Schema.Constant) = .{};
         while (p.tok.tag != .r_brace) {
             const fa = try p.anns();
             const at = p.tok.start;
+            if (p.isKeyword("const")) {
+                if (is_union) return p.fail(at, "{s}: a union only holds data", .{type_name});
+                const k = try p.constDef(fa, false);
+                if (!fa.absent) try constants.append(p, k);
+                continue;
+            }
             if (p.isKeyword("static")) {
                 if (is_union) return p.fail(at, "{s}: a union only holds data", .{type_name});
                 _ = p.advance();
@@ -1328,6 +1336,7 @@ const Parser = struct {
         s.fields = try fields.done(p);
         s.methods = try methods.done(p);
         s.statics = try statics.done(p);
+        s.constants = try constants.done(p);
         return .{
             .name = type_name,
             .at = @intCast(kw.start),
@@ -1627,14 +1636,21 @@ const Parser = struct {
         return .{ .method = n, .source = source, .conv = ia.conv, .at = @intCast(at), .annotations = ia.extra };
     }
 
-    fn constDef(p: *P, a: Anns) Error!Schema.Constant {
+    /// `const u32 max = 4;`, or a whole number per game like a field's offset: `[4, Cs3: 8] const u32 max;`.
+    fn constDef(p: *P, a: Anns, top: bool) Error!Schema.Constant {
         _ = p.advance();
-        try p.allow(a, &.{}, "a constant");
+        try p.allow(a, &.{.offset}, "a constant");
         const at = p.tok.start;
         const ty = try p.typeRef();
-        const n = try p.declName(try p.name("the constant's name"));
-        _ = try p.expect(.equal, "'=' and its value");
-        const value = try p.literal();
+        const leaf = try p.name("the constant's name");
+        const n = if (top) try p.declName(leaf) else leaf;
+        const value: Literal = if (a.has(.offset)) blk: {
+            if (p.tok.tag == .equal) return p.fail(p.tok.start, "{s} has its value in [..] already", .{leaf});
+            break :blk .{ .int = a.offset };
+        } else if (a.absent and p.tok.tag == .semicolon) .{ .int = 0 } else blk: {
+            _ = try p.expect(.equal, "'=' and its value, or the value in [..] before it");
+            break :blk try p.literal();
+        };
         _ = try p.expect(.semicolon, "';'");
         return .{ .name = n, .type = ty, .value = value, .at = @intCast(at), .annotations = a.extra };
     }

@@ -41,6 +41,10 @@ pub fn globals(w: *Writer, s: Schema, source: []const u8, singletons: []const []
         .function, .accessor => |m| try function(w, s, source, m.*, on, e.leaf),
         .singleton => |t| try singleton(w, t, on),
         .type, .trait => if (module == null) try global(w, s, e.leaf),
+        .constant => |k| {
+            try doc(w, source, k.at);
+            try w.print("---@type {s}\n{s}{s}{s} = nil\n\n", .{ @tagName(types.constantKind(k)), on, if (on.len > 0) "." else "", e.leaf });
+        },
         .static => {},
     };
     if (module != null) return w.writeAll("return m\n");
@@ -73,6 +77,7 @@ fn fullName(e: Entry) []const u8 {
         .trait, .singleton => |t| t.name,
         .function => |f| f.name,
         .static => |v| v.name,
+        .constant => |k| k.name,
         .accessor => |m| m.name,
     };
 }
@@ -105,11 +110,17 @@ fn table(w: *Writer, s: Schema, source: []const u8, path: []const u8) Error!void
     try tableName(w, s, path);
     try w.writeByte('\n');
     if (h) |e| if (e.what == .type) switch (e.what.type.kind) {
-        .@"struct" => |st| for (st.statics) |v| {
-            try doc(w, source, v.at);
-            try w.print("---@field {s} ", .{v.name});
-            try typeRef(w, s, v.type, .view);
-            try w.writeByte('\n');
+        .@"struct" => |st| {
+            for (st.statics) |v| {
+                try doc(w, source, v.at);
+                try w.print("---@field {s} ", .{v.name});
+                try typeRef(w, s, v.type, .view);
+                try w.writeByte('\n');
+            }
+            for (st.constants) |*k| {
+                try doc(w, source, k.at);
+                try w.print("---@field {s} {s}\n", .{ k.name, @tagName(types.constantKind(k)) });
+            }
         },
         .@"enum" => |en| for (en.values) |v| {
             try doc(w, source, v.at);
@@ -129,6 +140,10 @@ fn table(w: *Writer, s: Schema, source: []const u8, path: []const u8) Error!void
             try w.print("---@field {s} ", .{e.leaf});
             try typeRef(w, s, v.type, .view);
             try w.writeByte('\n');
+        },
+        .constant => |k| {
+            try doc(w, source, k.at);
+            try w.print("---@field {s} {s}\n", .{ e.leaf, @tagName(types.constantKind(k)) });
         },
         .function, .accessor, .singleton => {},
     };
@@ -676,6 +691,17 @@ pub const Names = struct {
             .text = try std.fmt.allocPrint(n.a, "{s}: {s}", .{ name, ty }),
         };
     }
+
+    pub fn constant(n: *const Names, in: ?*const Schema.Type, c: *const Schema.Constant) NamesError!?lang.Decl {
+        const name = if (in != null) c.name else types.leafOf(c.name);
+        const ty = @tagName(types.constantKind(c));
+        return .{
+            .name = name,
+            .path = if (in != null) null else try n.text(types.writeTypeName, .{c.name}),
+            .type = ty,
+            .text = try std.fmt.allocPrint(n.a, "{s}: {s}", .{ name, ty }),
+        };
+    }
 };
 
 const testing = std.testing;
@@ -858,6 +884,6 @@ test "Names give what the typings declare" {
         .field = "hp: integer",
         .function = "heal(amount: integer): boolean",
         .static = "instance: G.Player|nil",
-        .constant = null,
+        .constant = "max_players: integer",
     });
 }

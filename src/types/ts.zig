@@ -56,6 +56,10 @@ pub fn globals(w: *Writer, s: Schema, source: []const u8, singletons: []const []
             try object(w, s, source, e.leaf, 0);
             try w.writeAll(";\n");
         },
+        .constant => |k| {
+            try doc(w, source, k.at, "");
+            try w.print("{s}const {s}: {s};\n", .{ declare_word, e.leaf, constantType(k) });
+        },
         .static => {},
     };
     var values: types.Children = .init(s, "", .value);
@@ -135,6 +139,7 @@ fn object(w: *Writer, s: Schema, source: []const u8, path: []const u8, depth: us
             try staticText(w, s, e.leaf, v);
             try w.writeAll(";\n");
         },
+        .constant => |k| try constantLine(w, source, e.leaf, k, indent),
         .singleton => |t| try singleton(w, t, indent, ""),
         .type => |t| try objectProperty(w, s, source, e.leaf, t.name, depth + 1),
         .trait => |t| try objectProperty(w, s, source, e.leaf, t.name, depth + 1),
@@ -205,6 +210,7 @@ fn classMembers(w: *Writer, s: Schema, source: []const u8, t: *const Schema.Type
         try staticText(w, s, v.name, v);
         try w.writeAll(";\n");
     }
+    for (st.constants) |*k| try constantLine(w, source, k.name, k, indent);
     if (st.methods.len + st.statics.len == 0) return;
     try w.print("{s}/** Where each is, found by name the first time it's asked for. */\n{s}addresses: {{\n", .{ indent, indent });
     for (st.methods) |m| if (m.virtual == null) try addressLine(w, m.name, indent);
@@ -392,6 +398,22 @@ fn methodText(w: *Writer, s: Schema, name: []const u8, m: *const Schema.Method) 
 }
 
 /// `name: T`, a static as a live view.
+/// `readonly max: number;`
+fn constantLine(w: *Writer, source: []const u8, name: []const u8, k: *const Schema.Constant, indent: []const u8) Error!void {
+    try doc(w, source, k.at, indent);
+    try w.print("{s}readonly ", .{indent});
+    try propertyName(w, name);
+    try w.print(": {s};\n", .{constantType(k)});
+}
+
+fn constantType(k: *const Schema.Constant) []const u8 {
+    return switch (types.constantKind(k)) {
+        .integer, .number => "number",
+        .boolean => "boolean",
+        .string => "string",
+    };
+}
+
 fn staticText(w: *Writer, s: Schema, name: []const u8, v: *const Schema.Static) Error!void {
     try propertyName(w, name);
     try w.writeAll(": ");
@@ -689,6 +711,17 @@ pub const Names = struct {
             .text = try n.text(staticText, .{ n.s, name, v }),
         };
     }
+
+    pub fn constant(n: *const Names, in: ?*const Schema.Type, c: *const Schema.Constant) NamesError!?lang.Decl {
+        const name = if (in != null) c.name else types.leafOf(c.name);
+        const ty = constantType(c);
+        return .{
+            .name = name,
+            .path = if (in != null) null else try n.text(types.writeTypeName, .{c.name}),
+            .type = ty,
+            .text = try std.fmt.allocPrint(n.a, "readonly {s}: {s}", .{ name, ty }),
+        };
+    }
 };
 
 const testing = std.testing;
@@ -872,6 +905,6 @@ test "Names give what the typings declare" {
         .field = "hp: number",
         .function = "heal(amount: number): boolean",
         .static = "instance: G.Player | null",
-        .constant = null,
+        .constant = "readonly max_players: number",
     });
 }

@@ -348,6 +348,8 @@ pub const CHeaderOptions = struct {
     namespace: []const u8 = "",
     /// Annotations that stand for a static, like `wraith.Instance=Sig`, see `ZigOptions.instances`.
     instances: []const []const u8 = &.{},
+    /// Annotations that stand in for each other, like `wraith=Sig,Str`, so a game's own replaces the default.
+    groups: []const []const u8 = &.{},
     /// Namespaces every file uses the types of by their short names, like `&.{"Wraith"}`.
     global_uses: []const []const u8 = &.{},
     /// Like `freecam/=Freecam`, see `ZigOptions.file_namespaces`.
@@ -395,6 +397,7 @@ fn cHeadersWith(b: *std.Build, gen: *std.Build.Step.Compile, base: std.Build.Laz
     if (options.namespace.len > 0) run.addArgs(&.{ "--default-namespace", options.namespace });
     for (options.file_namespaces) |f| run.addArgs(&.{ "--file-namespace", f });
     for (options.instances) |i| run.addArgs(&.{ "--instance", i });
+    for (options.groups) |g| run.addArgs(&.{ "--group", g });
     for (options.with) |w| {
         run.addArgs(&.{ "--with", w.name });
         run.addDirectoryArg(w.folder);
@@ -424,6 +427,8 @@ pub const CppHeaderOptions = struct {
     namespace: []const u8 = "",
     /// Annotations that stand for a static, like `wraith.Instance=Sig`, see `ZigOptions.instances`.
     instances: []const []const u8 = &.{},
+    /// Annotations that stand in for each other, like `wraith=Sig,Str`, so a game's own replaces the default.
+    groups: []const []const u8 = &.{},
     /// Namespaces every file uses the types of by their short names, like `&.{"Wraith"}`.
     global_uses: []const []const u8 = &.{},
     /// Like `freecam/=Freecam`, see `ZigOptions.file_namespaces`.
@@ -470,6 +475,7 @@ fn cppHeadersWith(b: *std.Build, gen: *std.Build.Step.Compile, base: std.Build.L
     if (options.namespace.len > 0) run.addArgs(&.{ "--default-namespace", options.namespace });
     for (options.file_namespaces) |f| run.addArgs(&.{ "--file-namespace", f });
     for (options.instances) |i| run.addArgs(&.{ "--instance", i });
+    for (options.groups) |g| run.addArgs(&.{ "--group", g });
     for (options.with) |w| {
         run.addArgs(&.{ "--with", w.name });
         run.addDirectoryArg(w.folder);
@@ -501,6 +507,8 @@ pub const ZigOptions = struct {
     with: []const With = &.{},
     /// Tags that make a struct a global, like `wraith.Instance=Sig`. See the parser's `InstanceTag`.
     instances: []const []const u8 = &.{},
+    /// Annotations that stand in for each other, like `wraith=Sig,Str`, so a game's own replaces the default.
+    groups: []const []const u8 = &.{},
     /// What files starting with `prefix` declare comes from `module` instead, imported as `name`.
     aliases: []const Alias = &.{},
 
@@ -540,6 +548,8 @@ pub const JsonOptions = struct {
     with: []const ZigOptions.With = &.{},
     /// Annotations that stand for a static, like `wraith.Instance=Sig`, see `ZigOptions.instances`.
     instances: []const []const u8 = &.{},
+    /// Annotations that stand in for each other, like `wraith=Sig,Str`, so a game's own replaces the default.
+    groups: []const []const u8 = &.{},
     /// C#'s, C++'s and Rust's home for what has no namespace, like their `--namespace`, for how they're spelled.
     lang_namespace: []const u8 = "",
     /// C#'s class with the constants.
@@ -565,6 +575,7 @@ pub fn jsonFile(dep: *std.Build.Dependency, options: JsonOptions) std.Build.Lazy
     if (options.namespace.len > 0) run.addArgs(&.{ "--default-namespace", options.namespace });
     for (options.file_namespaces) |f| run.addArgs(&.{ "--file-namespace", f });
     for (options.instances) |i| run.addArgs(&.{ "--instance", i });
+    for (options.groups) |g| run.addArgs(&.{ "--group", g });
     if (options.lang_namespace.len > 0) run.addArgs(&.{ "--namespace", options.lang_namespace });
     if (options.class.len > 0) run.addArgs(&.{ "--class", options.class });
     if (options.prefix.len > 0) run.addArgs(&.{ "--prefix", options.prefix });
@@ -636,6 +647,7 @@ fn generate(b: *std.Build, gen: *std.Build.Step.Compile, runtime: *std.Build.Mod
     if (options.namespace.len > 0) run.addArgs(&.{ "--default-namespace", options.namespace });
     for (options.file_namespaces) |f| run.addArgs(&.{ "--file-namespace", f });
     for (options.instances) |i| run.addArgs(&.{ "--instance", i });
+    for (options.groups) |g| run.addArgs(&.{ "--group", g });
     for (options.with) |w| {
         run.addArgs(&.{ "--with", w.name });
         run.addDirectoryArg(w.folder);

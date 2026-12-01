@@ -1017,7 +1017,7 @@ pub fn pushSchema(b: *Binder, l: *State) Error!void {
     _ = c.lua_setmetatable(l, all);
 }
 
-/// Puts classes for structs, functions and enums on the table at `all`.
+/// Puts classes for structs, functions, enums and constants on the table at `all`.
 fn fillSchema(b: *Binder, l: *State, all: c_int, s: Schema) Error!void {
     if (c.lua_checkstack(l, 8) == 0) return error.OutOfMemory;
     var buf: [256]u8 = undefined;
@@ -1060,6 +1060,10 @@ fn fillSchema(b: *Binder, l: *State, all: c_int, s: Schema) Error!void {
             lua.rawSet(l, class, "at");
         } else lua.pop(l, 1);
         const st = t.kind.@"struct";
+        for (st.constants) |*k| {
+            pushConstant(l, k);
+            lua.rawSet(l, class, k.name);
+        }
         for (st.methods) |m| if (m.virtual == null) {
             const full = std.fmt.bufPrint(&buf, "{s}.{s}", .{ t.name, m.name }) catch continue;
             try b.addressIn(l, class, m.name, full);
@@ -1084,6 +1088,14 @@ fn fillSchema(b: *Binder, l: *State, all: c_int, s: Schema) Error!void {
         const end = Schema.namespaceEnd(v.name);
         if (end) |e| try b.pushTableIn(l, all, v.name[0..e]) else c.lua_pushvalue(l, all);
         try b.addressIn(l, lua.top(l), if (end) |e| v.name[e + 1 ..] else v.name, v.name);
+        lua.pop(l, 1);
+    }
+    for (s.constants) |*k| {
+        const end = Schema.namespaceEnd(k.name);
+        if (end) |e| try b.pushTableIn(l, all, k.name[0..e]) else c.lua_pushvalue(l, all);
+        const in = lua.top(l);
+        pushConstant(l, k);
+        lua.rawSet(l, in, if (end) |e| k.name[e + 1 ..] else k.name);
         lua.pop(l, 1);
     }
     // Each game's `has`, like `Cs3.has.Camera_fov`
@@ -1135,6 +1147,15 @@ fn addressC(l_: ?*State) callconv(.c) c_int {
 }
 
 /// Pushes the table at `path` under `all`, made as needed. Made ones read and write `path`'s statics.
+fn pushConstant(l: *State, k: *const Schema.Constant) void {
+    switch (k.value) {
+        .int => |n| if (k.type.prim.isFloat()) c.lua_pushnumber(l, @floatFromInt(n)) else c.lua_pushinteger(l, @truncate(n)),
+        .float => |f| c.lua_pushnumber(l, f),
+        .bool => |v| c.lua_pushboolean(l, @intFromBool(v)),
+        .string => |v| lua.pushString(l, v),
+    }
+}
+
 fn pushTableIn(b: *Binder, l: *State, all: c_int, path: []const u8) Error!void {
     if (c.lua_checkstack(l, 4) == 0) return error.OutOfMemory;
     var leaf = path;

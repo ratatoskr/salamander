@@ -612,8 +612,12 @@ const Gen = struct {
             if (g.isBase(t.name)) continue;
             close = try g.open(t.name);
             switch (t.kind) {
-                .@"struct" => if (g.kindOf(t.name) == .twin) try g.twinDef(t) else {
+                .@"struct" => if (g.kindOf(t.name) == .twin) {
+                    try g.twinDef(t);
+                    try g.constantsOf(t, true);
+                } else {
                     try g.structDef(t, false);
+                    try g.constantsOf(t, false);
                     if (!g.o.core) try g.declaredOf(t);
                 },
                 .@"union" => try g.structDef(t, false),
@@ -713,6 +717,15 @@ const Gen = struct {
         const sig = try g.a.create(Schema.Signature);
         sig.* = try Schema.callSignature(f, g.a);
         try g.collect(.{ .func = sig }, site);
+    }
+
+    /// A struct's constants, in a partial of its own.
+    fn constantsOf(g: *Gen, t: *const Schema.Type, twin: bool) Error!void {
+        const ks = t.kind.@"struct".constants;
+        if (ks.len == 0) return;
+        try g.print("\npublic {s} {s}\n{{\n", .{ if (twin) "sealed unsafe partial class" else "unsafe partial struct", try g.leaf(t.name) });
+        for (ks) |k| try g.constant(k);
+        try g.print("}}\n", .{});
     }
 
     /// The members a struct's declared methods and statics give it, in a partial of its own.
@@ -1769,8 +1782,10 @@ pub const Names = struct {
         return n.tidy(try n.g.staticDecl(in, v));
     }
 
-    pub fn constant(n: *const Names, c: *const Schema.Constant) Error!?lang.Decl {
-        return n.tidy(try n.g.constantDecl(c.*));
+    pub fn constant(n: *const Names, in: ?*const Schema.Type, c: *const Schema.Constant) Error!?lang.Decl {
+        var d = try n.g.constantDecl(c.*);
+        if (in) |t| d.path = try n.g.fmt("{s}.{s}", .{ try n.g.plainRef(t.name), d.name });
+        return n.tidy(d);
     }
 };
 

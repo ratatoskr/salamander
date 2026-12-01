@@ -759,6 +759,35 @@ test "a family's games each have has, for what they have of what any of them has
     }
 }
 
+test "scripts read constants, a struct's and each game's own" {
+    const family =
+        \\family Trails { Kai, Kuro }
+        \\const string title = "trails";
+        \\struct Status { u32 hp; const u32 add_hp = 8; [0x19, Kuro: 0x11] const u32 party; const f32 half = 0.5; }
+    ;
+    const sources = [_][]const u8{
+        "import { Trails } from \"schema\"; const { Kai, Kuro } = Trails; globalThis.out = [Kai.title, Kai.Status.add_hp, Kai.Status.party, Kuro.Status.party, Kuro.Status.half].join(\" \");",
+        "local s = require(\"schema\").Trails; out = table.concat({ s.Kai.title, s.Kai.Status.add_hp, s.Kai.Status.party, s.Kuro.Status.party, s.Kuro.Status.half }, \" \")",
+    };
+    for (&cases, sources) |*case, text| {
+        var files: Files = .{ .case = case };
+        const s = try hosts.create(case.language, .{
+            .gpa = testing.allocator,
+            .resolver = .{ .ctx = &files, .resolve = Files.resolve, .read = Files.read },
+            .report = .{ .f = onReport },
+            .schema_options = .{ .any_namespace = true },
+        });
+        defer s.deinit();
+        _ = try s.schema(family);
+        s.run(text, "constants") catch |e| {
+            std.debug.print("{t}: {s}\n", .{ case.language, s.lastError() });
+            return e;
+        };
+        var buf: [256]u8 = undefined;
+        try testing.expectEqualStrings("trails 8 25 17 0.5", s.eval("out", &buf).value);
+    }
+}
+
 const App = struct {
     hello: *Hello,
 

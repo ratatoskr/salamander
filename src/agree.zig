@@ -707,6 +707,11 @@ test "a family's games each have their types, and has checks names against them 
     // Known at compile time, so a game without it doesn't compile the branch
     try testing.expectEqual(0, minimapSize(family.Trails.Kai));
     try testing.expectEqual(4, minimapSize(family.Trails.Kuro));
+    // Constants, with each game's own
+    try testing.expectEqual(3, family.Trails.Kai.Camera.modes);
+    try testing.expectEqual(0x19, family.Trails.Kai.Camera.party);
+    try testing.expectEqual(0x11, family.Trails.Kuro.Camera.party);
+    try testing.expect(family.Trails.Kuro.has(.Camera, .party));
 }
 
 fn minimapSize(comptime G: type) usize {

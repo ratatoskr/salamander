@@ -499,11 +499,23 @@ const Gen = struct {
             try g.plainDefault(f.type);
             try w.writeAll(",\n");
         };
+        try g.structConstants(t, &names);
         try g.jsonHints(t, &names);
         try g.claim(&names, t.name, "salamander_raw");
         try w.print("    pub const salamander_raw = raw.{f};\n", .{id(try g.typeName(t.name))});
         try g.namespaceMembers(t.name, "    ", &names);
         try w.writeAll("};\n");
+    }
+
+    /// A struct's constants, like `pub const add_hp: u32 = 8;`.
+    fn structConstants(g: *Gen, t: *const Schema.Type, names: *std.ArrayList([]const u8)) Error!void {
+        const ks = t.kind.@"struct".constants;
+        if (ks.len > 0) try g.w.writeAll("\n");
+        for (ks) |k| {
+            try g.claim(names, t.name, k.name);
+            try g.w.writeAll("    ");
+            try g.constant(k);
+        }
     }
 
     /// A tagged union as a `union(enum)` with the same names.
@@ -801,6 +813,7 @@ const Gen = struct {
             try w.print("    pub fn {f}(self: *@This()) []{s}{s} {{\n", .{ id(fn_name), al, elem });
             try w.print("        return @as([*]{s}{s}, @ptrCast(&self.{f}))[0..@intCast(@max(self.{f}, 0))];\n    }}\n", .{ al, elem, id(c.field), id(c.count) });
         }
+        if (t.kind == .@"struct") try g.structConstants(t, &names);
         if (t.kind == .@"struct" and !g.in_raw) try g.jsonHints(t, &names);
         if (t.kind == .@"struct") try g.gameCode(t, &names);
         if (!g.in_raw) try g.namespaceMembers(t.name, "    ", &names);
@@ -1453,8 +1466,8 @@ pub const Names = struct {
         return d;
     }
 
-    pub fn constant(n: *const Names, c: *const Schema.Constant) Error!?lang.Decl {
-        var d = try n.leafPath(c.name);
+    pub fn constant(n: *const Names, in: ?*const Schema.Type, c: *const Schema.Constant) Error!?lang.Decl {
+        var d: lang.Decl = if (in != null) .{ .name = try n.idText(c.name) } else try n.leafPath(c.name);
         d.type = try n.text(Gen.paramType, .{c.type});
         d.text = try n.text(Gen.constantHead, .{c.*});
         return d;

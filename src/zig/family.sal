@@ -10,6 +10,12 @@ struct Camera {
 
     [Virtual(2)]
     void apply();
+
+    const u32 modes = 3;
+
+    // Each game's own
+    [0x19, Kuro: 0x11]
+    const u32 party;
 }
 
 [Only(Kuro)]

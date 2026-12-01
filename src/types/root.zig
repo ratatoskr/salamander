@@ -102,6 +102,7 @@ pub const Entry = struct {
         trait: *const Schema.Trait,
         function: *const Schema.Method,
         static: *const Schema.Static,
+        constant: *const Schema.Constant,
         /// A `[Root]` trait's method giving one of its namespace's objects.
         accessor: *const Schema.Method,
         /// One of `singletons`, as a function by its lowercased name. `leaf` is still the trait's.
@@ -119,7 +120,7 @@ pub const Entry = struct {
         return switch (e.what) {
             .type => |t| !t.nested and (t.kind == .@"struct" or t.kind == .@"enum"),
             .trait => |t| hasInstance(s, t),
-            .function, .accessor, .singleton => true,
+            .function, .accessor, .singleton, .constant => true,
             .static => e.parent.len > 0,
         };
     }
@@ -176,7 +177,17 @@ pub fn singletonName(buf: []u8, trait_name: []const u8) []const u8 {
     return buf[0..n];
 }
 
-/// Every `Entry` in a schema: types, traits, functions, statics, roots' accessors, then singletons.
+/// What a constant is in a script's language. Lua tells `integer` from `number`.
+pub fn constantKind(k: *const Schema.Constant) enum { integer, number, boolean, string } {
+    return switch (k.value) {
+        .bool => .boolean,
+        .string => .string,
+        .float => .number,
+        .int => if (k.type.prim.isFloat()) .number else .integer,
+    };
+}
+
+/// Every `Entry` in a schema: types, traits, functions, statics, constants, roots' accessors, then singletons.
 pub const Entries = struct {
     s: Schema,
     i: usize = 0,
@@ -207,6 +218,11 @@ pub const Entries = struct {
                 return .of(s.statics[i].name, .{ .static = &s.statics[i] });
             }
             i -= s.statics.len;
+            if (i < s.constants.len) {
+                it.i += 1;
+                return .of(s.constants[i].name, .{ .constant = &s.constants[i] });
+            }
+            i -= s.constants.len;
             if (i >= s.traits.len) {
                 const k = i - s.traits.len;
                 if (k >= singletons.len) return null;

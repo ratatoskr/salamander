@@ -72,7 +72,8 @@ pub const Names = struct {
         /// Existing code's function, a struct's when the type's set.
         function: *const fn (*const anyopaque, ?*const Schema.Type, *const Schema.Method) anyerror!?Decl,
         static: *const fn (*const anyopaque, ?*const Schema.Type, *const Schema.Static) anyerror!?Decl,
-        constant: *const fn (*const anyopaque, *const Schema.Constant) anyerror!?Decl,
+        /// A constant, a struct's when the type's set.
+        constant: *const fn (*const anyopaque, ?*const Schema.Type, *const Schema.Constant) anyerror!?Decl,
     };
 
     /// Over `names`, which has to outlive it. What its type doesn't have is null.
@@ -106,8 +107,8 @@ pub const Names = struct {
             fn static(p: *const anyopaque, in: ?*const Schema.Type, v: *const Schema.Static) anyerror!?Decl {
                 return call(p, "static", .{ in, v });
             }
-            fn constant(p: *const anyopaque, c: *const Schema.Constant) anyerror!?Decl {
-                return call(p, "constant", .{c});
+            fn constant(p: *const anyopaque, in: ?*const Schema.Type, c: *const Schema.Constant) anyerror!?Decl {
+                return call(p, "constant", .{ in, c });
             }
             const vt: VTable = .{
                 .typeName = typeName,
@@ -380,7 +381,7 @@ pub fn expectNames(comptime N: type, comptime make: fn (Allocator, Schema) anyer
     try expectText(want.field, try n.field(player, &player.kind.@"struct".fields[0]));
     try expectText(want.function, try n.function(player, &player.kind.@"struct".methods[0]));
     try expectText(want.static, try n.static(player, &player.kind.@"struct".statics[0]));
-    if (@hasDecl(N, "constant")) try expectText(want.constant, try n.constant(s.findConstant("G.max_players").?));
+    if (@hasDecl(N, "constant")) try expectText(want.constant, try n.constant(null, s.findConstant("G.max_players").?));
 }
 
 fn expectText(want: ?[]const u8, got: ?Decl) !void {

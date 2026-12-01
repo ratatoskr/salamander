@@ -522,15 +522,28 @@ const Gen = struct {
     fn constant(g: *Gen, k: Schema.Constant) Error!void {
         _ = try g.enterFor(k.name);
         const d = try g.constantDecl(k);
+        try g.print("{s} = {s};\n", .{ d.text.?, try g.constantValue(k) });
+    }
+
+    /// A struct's constants, like `static constexpr uint32_t add_hp = 8;`.
+    fn memberConstants(g: *Gen, t: *const Schema.Type) Error!void {
+        const ks = t.kind.@"struct".constants;
+        if (ks.len > 0) try g.print("\n", .{});
+        for (ks) |k| {
+            const d = try g.constantDecl(k);
+            try g.print("    static constexpr {s} {s} = {s};\n", .{ d.type.?, try g.ident(k.name), try g.constantValue(k) });
+        }
+    }
+
+    fn constantValue(g: *Gen, k: Schema.Constant) Error![]const u8 {
         const p = k.type.prim;
-        const value = switch (k.value) {
+        return switch (k.value) {
             .int => |v| if (p.isFloat()) try g.fmt("static_cast<{s}>({d})", .{ prim(p), v }) else try g.intLiteral(v, !p.isSigned()),
             .float => |v| try g.fmt("static_cast<{s}>({d})", .{ prim(p), v }),
             .bool => |v| try g.fmt("{}", .{v}),
             // Still escaped as the schema wrote it, which C++ reads the same
             .string => |v| try g.fmt("\"{s}\"", .{v}),
         };
-        try g.print("{s} = {s};\n", .{ d.text.?, value });
     }
 
     /// C++ needs a struct's by-value fields defined first.
@@ -558,9 +571,11 @@ const Gen = struct {
     fn structDef(g: *Gen, t: *const Schema.Type) Error!void {
         if (t.size == 0) {
             // Nothing known inside, so it stays opaque, unless it has game code to hold
-            if (t.kind != .@"struct" or (t.kind.@"struct".methods.len == 0 and t.kind.@"struct".statics.len == 0)) return;
+            const st = if (t.kind == .@"struct") t.kind.@"struct" else return;
+            if (st.methods.len == 0 and st.statics.len == 0 and st.constants.len == 0) return;
             const n = try g.enterFor(t.name);
             try g.print("\nstruct {s} {{\n    {s}() = delete;\n", .{ n, n });
+            try g.memberConstants(t);
             try g.declaredMembers(t, &.{});
             try g.nestedAliases(t.name, try g.structTaken(t, &.{}));
             try g.print("}};\n", .{});
@@ -592,6 +607,7 @@ const Gen = struct {
         };
         if (!is_union) {
             if (t.kind.@"struct".tagged) |tg| try g.taggedMembers(n, tg);
+            try g.memberConstants(t);
             try g.declaredMembers(t, fields.items);
             try g.nestedAliases(t.name, try g.structTaken(t, fields.items));
         }
@@ -697,6 +713,7 @@ const Gen = struct {
         for (fields) |f| try out.append(g.a, try g.ident(f.name));
         for (t.kind.@"struct".methods) |m| try out.append(g.a, try g.ident(m.name));
         for (t.kind.@"struct".statics) |v| try out.append(g.a, try g.ident(v.name));
+        for (t.kind.@"struct".constants) |k| try out.append(g.a, try g.ident(k.name));
         return out.items;
     }
 
@@ -1115,7 +1132,12 @@ pub const Names = struct {
         return n.tidy(try n.g.staticDecl(in, v.*));
     }
 
-    pub fn constant(n: *const Names, c: *const Schema.Constant) Error!?lang.Decl {
+    pub fn constant(n: *const Names, in: ?*const Schema.Type, c: *const Schema.Constant) Error!?lang.Decl {
+        if (in) |t| {
+            const d = try n.g.constantDecl(c.*);
+            const leaf = try n.g.ident(c.name);
+            return n.tidy(.{ .name = leaf, .path = try n.g.fmt("{s}::{s}", .{ try n.g.qual(t.name), leaf }), .type = d.type, .text = try n.g.fmt("static constexpr {s} {s}", .{ d.type.?, leaf }) });
+        }
         return n.tidy(try n.g.constantDecl(c.*));
     }
 };

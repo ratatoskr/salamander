@@ -800,3 +800,64 @@ test "family mistakes name the game" {
         }
     }
 }
+
+test "each game's own locator of a group, with no default" {
+    var options: schema.Options = .{ .any_namespace = true, .namespaces = &.{.{ .name = "wraith", .groups = &.{&.{ "Sig", "Str" }} }} };
+    options.pointer_size = 8;
+    options.uses = &.{"wraith"};
+    var parsed = try parseTest(
+        \\family F { A [X64], B [X64] }
+        \\struct S {
+        \\    [A: Str("x"), B: Sig("90")]
+        \\    i32 f();
+        \\}
+    , options);
+    defer parsed.deinit();
+    try testing.expect(parsed.schema.findFunction("F.A.S.f") != null);
+    try testing.expect(parsed.schema.findFunction("F.B.S.f") != null);
+}
+
+test "a struct's constants, with a value per game" {
+    var parsed = try parseTest(
+        \\family F { A, B }
+        \\struct S {
+        \\    u32 x;
+        \\    const u32 add = 8;
+        \\    [0x19, B: 0x11] const u32 party;
+        \\    [B: 3] const u32 only_b;
+        \\}
+    , .{ .pointer_size = 8 });
+    defer parsed.deinit();
+    const s = parsed.schema;
+    try testing.expectEqual(8, s.findConstant("F.A.S.add").?.value.int);
+    try testing.expectEqual(0x19, s.findConstant("F.A.S.party").?.value.int);
+    try testing.expectEqual(0x11, s.findConstant("F.B.S.party").?.value.int);
+    try testing.expect(s.findConstant("F.A.S.only_b") == null);
+    try testing.expectEqual(3, s.findConstant("F.B.S.only_b").?.value.int);
+    const b = s.findFamily("F").?.games[1];
+    for (b.members) |m| {
+        if (std.mem.eql(u8, m, "S.only_b")) break;
+    } else return error.TestUnexpectedResult;
+}
+
+test "a constant's mistakes" {
+    const cases = [_][2][]const u8{
+        .{ "struct S { u32 x; const u32 x = 1; }", "S already has a field x" },
+        .{ "[4] const u32 n = 4;", "has its value in [..] already" },
+        .{ "union U { u32 a; const u32 n = 1; }", "a union only holds data" },
+        .{ "struct S { const u8 n = 300; }", "doesn't fit in a u8" },
+    };
+    for (cases) |c| {
+        var diag: Schema.Diagnostic = .{};
+        var parsed = schema.parse(testing.allocator, c[0], .{ .pointer_size = 8 }, &diag) catch {
+            if (std.mem.indexOf(u8, diag.message(), c[1]) == null) {
+                std.debug.print("expected '{s}', got '{s}'\n", .{ c[1], diag.message() });
+                return error.TestUnexpectedResult;
+            }
+            continue;
+        };
+        parsed.deinit();
+        std.debug.print("expected '{s}' from '{s}'\n", .{ c[1], c[0] });
+        return error.TestUnexpectedResult;
+    }
+}

@@ -329,8 +329,15 @@ const Checker = struct {
             for (st.methods) |m| if (std.mem.eql(u8, v.name, m.name)) return c.fail(v.at, "{s} already has a {s}", .{ t.name, v.name });
             for (st.statics[0..i]) |o| if (std.mem.eql(u8, v.name, o.name)) return c.fail(v.at, "{s} already has a {s}", .{ t.name, v.name });
         }
+        for (st.constants, 0..) |*k, i| {
+            try c.constant(k);
+            if (c.s.findField(t, k.name) != null) return c.fail(k.at, "{s} already has a field {s}", .{ t.name, k.name });
+            for (st.methods) |m| if (std.mem.eql(u8, k.name, m.name)) return c.fail(k.at, "{s} already has a {s}", .{ t.name, k.name });
+            for (st.statics) |v| if (std.mem.eql(u8, k.name, v.name)) return c.fail(k.at, "{s} already has a {s}", .{ t.name, k.name });
+            for (st.constants[0..i]) |o| if (std.mem.eql(u8, k.name, o.name)) return c.fail(k.at, "{s} already has a {s}", .{ t.name, k.name });
+        }
         // Not against what's nested in it, since game structs come from other tools' names
-        try c.csPairs(t.name, st.fields.len + st.methods.len + st.statics.len, st, Member.ofStruct);
+        try c.csPairs(t.name, st.fields.len + st.methods.len + st.statics.len + st.constants.len, st, Member.ofStruct);
     }
 
     /// `T[count] items;`, where `count` is a whole number in the same struct or its bases.
@@ -388,13 +395,15 @@ const Checker = struct {
             return .{ .name = list[i].name, .suffix = if (list[i].async) "Async" else "", .at = list[i].at };
         }
 
-        /// Its fields, then its methods, then its statics.
+        /// Its fields, then its methods, statics and constants.
         fn ofStruct(st: Schema.Struct, i: usize) Member {
             if (i < st.fields.len) return .{ .name = st.fields[i].name, .at = st.fields[i].at };
             const j = i - st.fields.len;
             if (j < st.methods.len) return .{ .name = st.methods[j].name, .at = st.methods[j].at };
-            const v = st.statics[j - st.methods.len];
-            return .{ .name = v.name, .at = v.at };
+            const v = j - st.methods.len;
+            if (v < st.statics.len) return .{ .name = st.statics[v].name, .at = st.statics[v].at };
+            const k = st.constants[v - st.statics.len];
+            return .{ .name = k.name, .at = k.at };
         }
 
         fn cs(m: Member) CsName {

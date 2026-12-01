@@ -1,4 +1,4 @@
-//! `salamander-gen zig <out.zig> <in> [--pointer-size N] [--runtime NAME] [--use NS]... [--global-use NS]... [--namespace NS] [--file-namespace PREFIX=NS]... [--instance NS.TAG=AS]... [--with NAME DIR]... [--check]`
+//! `salamander-gen zig <out.zig> <in> [--pointer-size N] [--runtime NAME] [--use NS]... [--global-use NS]... [--namespace NS] [--file-namespace PREFIX=NS]... [--instance NS.TAG=AS]... [--group NS=A,B]... [--with NAME DIR]... [--check]`
 //! `salamander-gen c <out.h> <in> [--pointer-size N] [--prefix P] [--core] [--check]`
 //! `salamander-gen cs <out.cs> <in> [--pointer-size N] [--namespace NS] [--class NAME] [--core] [--check]`
 //! `salamander-gen rust <out.rs> <in> [--pointer-size N] [--namespace MOD] [--core] [--alias PREFIX=PATH]... [--check]`
@@ -70,6 +70,7 @@ pub fn main(init: std.process.Init) !void {
     var cpp_aliases: std.ArrayList(salamander_cpp.Alias) = .empty;
     var rust_aliases: std.ArrayList(salamander_rust.Alias) = .empty;
     var instances: std.ArrayList(salamander_schema.InstanceTag) = .empty;
+    var namespaces: std.ArrayList(salamander_schema.Namespace) = .empty;
     while (args.next()) |arg| {
         if (std.mem.eql(u8, arg, "--pointer-size")) {
             pointer_size = std.fmt.parseInt(u8, args.next() orelse return usage(), 10) catch return usage();
@@ -104,6 +105,19 @@ pub fn main(init: std.process.Init) !void {
             const dot = std.mem.indexOfScalar(u8, spec, '.') orelse return usage();
             const eq = std.mem.indexOfScalarPos(u8, spec, dot, '=') orelse return usage();
             try instances.append(arena, .{ .namespace = spec[0..dot], .name = spec[dot + 1 .. eq], .as = spec[eq + 1 ..] });
+        } else if (std.mem.eql(u8, arg, "--group")) {
+            // Like `wraith=Sig,Str`
+            const spec = args.next() orelse return usage();
+            const eq = std.mem.indexOfScalar(u8, spec, '=') orelse return usage();
+            var names: std.ArrayList([]const u8) = .empty;
+            var it = std.mem.splitScalar(u8, spec[eq + 1 ..], ',');
+            while (it.next()) |n| try names.append(arena, n);
+            const group = try arena.dupe([]const []const u8, &.{names.items});
+            for (namespaces.items) |*ns| {
+                if (!std.mem.eql(u8, ns.name, spec[0..eq])) continue;
+                ns.groups = try std.mem.concat(arena, []const []const u8, &.{ ns.groups, group });
+                break;
+            } else try namespaces.append(arena, .{ .name = spec[0..eq], .groups = group });
         } else if (std.mem.eql(u8, arg, "--with")) {
             const name = args.next() orelse return usage();
             try with.append(arena, .{ name, args.next() orelse return usage() });
@@ -132,6 +146,7 @@ pub fn main(init: std.process.Init) !void {
         .namespace = default_namespace,
         .file_namespaces = file_namespaces.items,
         .instances = instances.items,
+        .namespaces = namespaces.items,
     }, &diag) catch |err| switch (err) {
         error.InvalidSchema => fail(in_path, is_dir, diag.message()),
         else => return err,
@@ -280,12 +295,12 @@ fn readFolder(arena: std.mem.Allocator, io: std.Io, path: []const u8, prefix: []
 
 fn usage() error{Usage} {
     std.debug.print(
-        \\usage: salamander-gen zig <out.zig> <in> [--pointer-size N] [--runtime NAME] [--use NS]... [--global-use NS]... [--namespace NS] [--file-namespace PREFIX=NS]... [--instance NS.TAG=AS]... [--with NAME DIR]... [--check]
-        \\       salamander-gen c <out.h> <in> [--pointer-size N] [--prefix P] [--core] [--use NS]... [--global-use NS]... [--namespace NS] [--file-namespace PREFIX=NS]... [--instance NS.TAG=AS]... [--with NAME DIR]... [--alias PREFIX=HEADER]... [--check]
+        \\usage: salamander-gen zig <out.zig> <in> [--pointer-size N] [--runtime NAME] [--use NS]... [--global-use NS]... [--namespace NS] [--file-namespace PREFIX=NS]... [--instance NS.TAG=AS]... [--group NS=A,B]... [--with NAME DIR]... [--check]
+        \\       salamander-gen c <out.h> <in> [--pointer-size N] [--prefix P] [--core] [--use NS]... [--global-use NS]... [--namespace NS] [--file-namespace PREFIX=NS]... [--instance NS.TAG=AS]... [--group NS=A,B]... [--with NAME DIR]... [--alias PREFIX=HEADER]... [--check]
         \\       salamander-gen cs <out.cs> <in> [--pointer-size N] [--namespace NS] [--class NAME] [--core] [--check]
-        \\       salamander-gen cpp <out.hpp> <in> [--pointer-size N] [--namespace NS] [--core] [--use NS]... [--global-use NS]... [--default-namespace NS] [--file-namespace PREFIX=NS]... [--instance NS.TAG=AS]... [--with NAME DIR]... [--alias PREFIX=HEADER]... [--check]
-        \\       salamander-gen rust <out.rs> <in> [--pointer-size N] [--namespace MOD] [--core] [--use NS]... [--global-use NS]... [--default-namespace NS] [--file-namespace PREFIX=NS]... [--instance NS.TAG=AS]... [--with NAME DIR]... [--alias PREFIX=PATH]... [--check]
-        \\       salamander-gen json <out.json> <in> [--pointer-size N] [--namespace NS] [--class NAME] [--prefix P] [--use NS]... [--global-use NS]... [--default-namespace NS] [--file-namespace PREFIX=NS]... [--instance NS.TAG=AS]... [--with NAME DIR]... [--alias PREFIX=TARGET]... [--check]
+        \\       salamander-gen cpp <out.hpp> <in> [--pointer-size N] [--namespace NS] [--core] [--use NS]... [--global-use NS]... [--default-namespace NS] [--file-namespace PREFIX=NS]... [--instance NS.TAG=AS]... [--group NS=A,B]... [--with NAME DIR]... [--alias PREFIX=HEADER]... [--check]
+        \\       salamander-gen rust <out.rs> <in> [--pointer-size N] [--namespace MOD] [--core] [--use NS]... [--global-use NS]... [--default-namespace NS] [--file-namespace PREFIX=NS]... [--instance NS.TAG=AS]... [--group NS=A,B]... [--with NAME DIR]... [--alias PREFIX=PATH]... [--check]
+        \\       salamander-gen json <out.json> <in> [--pointer-size N] [--namespace NS] [--class NAME] [--prefix P] [--use NS]... [--global-use NS]... [--default-namespace NS] [--file-namespace PREFIX=NS]... [--instance NS.TAG=AS]... [--group NS=A,B]... [--with NAME DIR]... [--alias PREFIX=TARGET]... [--check]
         \\       salamander-gen ts <out.d.ts> <in> [--module NAME] [--use NS]... [--global-use NS]... [--with NAME DIR]... [--check]
         \\       salamander-gen lua <out.lua> <in> [--module NAME] [--use NS]... [--global-use NS]... [--with NAME DIR]... [--check]
         \\       salamander-gen bundle <out.sal> <in>
