@@ -8,6 +8,7 @@ const parser = @import("parse.zig");
 pub const Options = parser.Options;
 pub const Namespace = parser.Namespace;
 pub const FileNamespace = parser.FileNamespace;
+pub const KeepGame = parser.KeepGame;
 pub const InstanceTag = parser.InstanceTag;
 pub const Parsed = parser.Parsed;
 pub const parse = parser.parse;

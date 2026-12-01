@@ -41,6 +41,8 @@ pub const Options = struct {
     /// Namespace for what a file without `namespace X;` declares. Empty is the top. See `FileNamespace` for bundles.
     namespace: []const u8 = "",
     file_namespaces: []const FileNamespace = &.{},
+    /// The one game to keep of a family, like a running game's. Its others are dropped, but `has` still knows them.
+    games: []const KeepGame = &.{},
 
     /// The namespace for a file that doesn't say, by its name in a bundle.
     pub fn namespaceOf(o: Options, file_name: []const u8) []const u8 {
@@ -53,6 +55,12 @@ pub const Options = struct {
 pub const FileNamespace = struct {
     prefix: []const u8,
     namespace: []const u8,
+};
+
+/// `family`'s game to keep, like `.{ .family = "Trails", .game = "Kuro" }`.
+pub const KeepGame = struct {
+    family: []const u8,
+    game: []const u8,
 };
 
 pub const Parsed = struct {
@@ -517,7 +525,7 @@ const Parser = struct {
             const ga = try p.anns();
             try p.allow(ga, &.{ .x64, .x86 }, "a family's game");
             if (ga.extra.len > 0) return p.fail(at, "a family's game only takes [X86] or [X64]", .{});
-            try games.append(p, .{ .name = g, .pointer_size = ga.pointer_size, .at = @intCast(at) });
+            try games.append(p, .{ .name = g, .pointer_size = ga.pointer_size, .kept = p.keeps(n, g), .at = @intCast(at) });
             if (p.tok.tag == .comma) _ = p.advance() else if (p.tok.tag != .r_brace) return p.unexpected("',' or '}}'");
         }
         _ = p.advance();
@@ -530,6 +538,12 @@ const Parser = struct {
         try p.family_names.append(p.arena, names);
         const own = try p.qualify(outer, n);
         for (family.games) |g| try p.declareNamespace(try p.qualify(own, g.name));
+    }
+
+    /// Whether the options keep `game` of `family`: they name it, or none of its games.
+    fn keeps(p: *const P, family: []const u8, game: []const u8) bool {
+        for (p.opts.games) |k| if (std.mem.eql(u8, k.family, family)) return std.mem.eql(u8, k.game, game);
+        return true;
     }
 
     /// `family Ed8 { .. }` or `family Ed8;`, which puts the rest of the file in it.
@@ -1104,7 +1118,7 @@ const Parser = struct {
     };
 
     /// One declaration, or a namespace, family or file starting. Dropped if it's for the other pointer
-    /// size, or a family's game being read doesn't have it.
+    /// size, a family's game being read doesn't have it, or the options don't keep that game.
     fn declaration(p: *P, l: *Lists) Error!void {
         var a = try p.anns();
         if (p.isKeyword("namespace")) return p.namespaceDecl(a);
@@ -1116,7 +1130,8 @@ const Parser = struct {
         const before: [7]usize = .{ l.types.all().len, l.traits.all().len, l.impls.all().len, l.constants.all().len, l.functions.all().len, l.statics.all().len, p.templates.items.len };
         try p.declarationBody(l, a);
         if (p.game != null and !a.absent) try p.noteNames(l, before);
-        if (a.absent or (only != null and only.? != p.opts.pointer_size)) {
+        const dropped = if (p.game) |g| !p.currentFamily().?.games[g].kept else false;
+        if (a.absent or dropped or (only != null and only.? != p.opts.pointer_size)) {
             l.types.truncate(before[0]);
             l.traits.truncate(before[1]);
             l.impls.truncate(before[2]);

@@ -371,6 +371,8 @@ pub const Family = struct {
         names: []const []const u8 = &.{},
         /// Its structs' members, like `Camera.fov`.
         members: []const []const u8 = &.{},
+        /// False when the options keep another of its family's games, so it's dropped like one for the other pointer size.
+        kept: bool = true,
         at: Pos = 0,
     };
 
@@ -386,9 +388,9 @@ pub const Family = struct {
         return std.fmt.bufPrint(buf, "{s}.{s}.{s}", .{ f.namespace, f.name, game.name }) catch game.name;
     }
 
-    /// Whether this build has the game, by pointer size.
+    /// Whether this build has the game, by pointer size and the games the options keep.
     pub fn builds(game: Game, pointer_size: u8) bool {
-        return game.pointer_size == null or game.pointer_size.? == pointer_size;
+        return game.kept and (game.pointer_size == null or game.pointer_size.? == pointer_size);
     }
 };
 

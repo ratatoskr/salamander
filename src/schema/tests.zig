@@ -751,6 +751,24 @@ test "families' games are in their family's namespace, so two can have the same 
     try testing.expectEqual(0x30, offsetOf(parsed.schema, "Trails.Kuro.Camera", "fov"));
 }
 
+test "the options can keep one game of a family, dropping the rest like another pointer size's" {
+    var options = family_options;
+    options.pointer_size = 8;
+    options.games = &.{.{ .family = "Ed8", .game = "Cs4" }};
+    var parsed = try parseTest(family_sal, options);
+    defer parsed.deinit();
+    const s = parsed.schema;
+    try testing.expect(s.findType("Ed8.Cs4.Camera") != null);
+    try testing.expect(s.findType("Ed8.Cs3.Camera") == null);
+    try testing.expect(s.findFunction("Ed8.Cs3.Camera.apply") == null);
+    // What a dropped game has is still known
+    const f = s.findFamily("Ed8").?;
+    try testing.expect(!Schema.Family.builds(f.games[1], 8));
+    for (f.games[1].names) |n| {
+        if (std.mem.eql(u8, n, "Minimap")) break;
+    } else return error.TestUnexpectedResult;
+}
+
 test "family mistakes name the game" {
     const cases = [_]struct { []const u8, []const u8 }{
         .{ "family F { A, B } struct S { [0x0] u32 x; [0x2, B: 0x4] u16 y; }", "F.A.S.y at 0x2 overlaps x" },
