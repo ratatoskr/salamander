@@ -1,7 +1,7 @@
 .{
     .name = .salamander,
     .version = "0.0.1",
-    .minimum_zig_version = "0.18.0-dev.1373+7d78b5fb5",
+    .minimum_zig_version = "0.18.0-dev.1374+ee68fbe0c",
     .paths = .{
         "build.zig",
         "build.zig.zon",
