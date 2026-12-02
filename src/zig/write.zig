@@ -602,7 +602,16 @@ const Gen = struct {
         switch (r) {
             .prim => |p| if (p == .string) return g.w.writeAll("\"\""),
             .slice => return g.w.writeAll("&.{}"),
-            .named => |n| if (g.isLifted(n)) return g.w.writeAll(".{}"),
+            .named => |n| if (g.isLifted(n)) {
+                // A tagged union's has to be one of its members, so it's its first
+                if (g.s.findType(n)) |t| if (t.kind == .@"struct") if (t.kind.@"struct".tagged) |tg| if (tg.members.len > 0) {
+                    const m = tg.members[0];
+                    try g.w.print(".{{ .{f} = ", .{id(m.name)});
+                    if (m.type == .prim and m.type.prim == .void) try g.w.writeAll("{}") else try g.plainDefault(m.type);
+                    return g.w.writeAll(" }");
+                };
+                return g.w.writeAll(".{}");
+            },
             .array => |a| if (g.differs(a.child.*)) {
                 try g.w.writeAll("@splat(");
                 try g.plainDefault(a.child.*);
@@ -1510,6 +1519,25 @@ test "writes the types" {
         std.debug.print("missing:\n{s}\n\nin:\n{s}\n", .{ part, text });
         return error.TestUnexpectedResult;
     };
+}
+
+test "a struct with a tagged union defaults it to its first member" {
+    var diag: Schema.Diagnostic = .{};
+    var parsed = try salamander_schema.parse(std.testing.allocator,
+        \\enum Kind : u8 { weight, label }
+        \\union Value : Kind { f32 weight; string label; }
+        \\struct Edit { string key; Value value; }
+        \\trait Edits { void put(Edit edit); }
+    , .{ .pointer_size = 8 }, &diag);
+    defer parsed.deinit();
+    var out: std.Io.Writer.Allocating = .init(std.testing.allocator);
+    defer out.deinit();
+    try write(std.testing.allocator, parsed.schema, &out.writer, .{}, &diag);
+    const text = out.written();
+    if (std.mem.indexOf(u8, text, "value: Value = .{ .weight = std.mem.zeroes(f32) },") == null) {
+        std.debug.print("in:\n{s}\n", .{text});
+        return error.TestUnexpectedResult;
+    }
 }
 
 test "a trait holds what's in the namespace of its name" {
