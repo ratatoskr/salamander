@@ -4,7 +4,8 @@
 const std = @import("std");
 const builtin = @import("builtin");
 
-const thunk = @import("thunk.zig");
+/// C functions of any arity whose bodies take a tuple, for adapters
+pub const thunk = @import("thunk.zig");
 pub const Owner = @import("Owner.zig").Owner;
 /// The runtime's own traits, generated from `core.sal`.
 pub const core = @import("core.zig");
@@ -652,8 +653,17 @@ fn forwardEntry(comptime m: Method, comptime Calls: type) *const Entry(m) {
     }.body);
 }
 
-/// `v`, a plain Zig value, as wire type `W`. Changed slices go in `a`.
+/// `v`, a plain value, as wire type `W`. Changed slices go in `a`; the rest still point into `v`.
 pub fn toWire(comptime W: type, a: std.mem.Allocator, v: anytype) error{OutOfMemory}!W {
+    return wire(false, W, a, v);
+}
+
+/// `toWire`, copying all text and slices into `a`, for values that outlive `v`, like `async` results.
+pub fn toWireOwned(comptime W: type, a: std.mem.Allocator, v: anytype) error{OutOfMemory}!W {
+    return wire(true, W, a, v);
+}
+
+fn wire(comptime own: bool, comptime W: type, a: std.mem.Allocator, v: anytype) error{OutOfMemory}!W {
     const V = @TypeOf(v);
     if (V == W) return v;
     switch (@typeInfo(W)) {
@@ -665,7 +675,7 @@ pub fn toWire(comptime W: type, a: std.mem.Allocator, v: anytype) error{OutOfMem
                 switch (v) {
                     inline else => |x, which| {
                         out.tag = @field(Tag, @tagName(which));
-                        if (@TypeOf(x) != void) @field(out.payload, @tagName(which)) = try toWire(@FieldType(@FieldType(W, "payload"), @tagName(which)), a, x);
+                        if (@TypeOf(x) != void) @field(out.payload, @tagName(which)) = try wire(own, @FieldType(@FieldType(W, "payload"), @tagName(which)), a, x);
                     },
                 }
                 return out;
@@ -673,29 +683,33 @@ pub fn toWire(comptime W: type, a: std.mem.Allocator, v: anytype) error{OutOfMem
             if (@hasDecl(W, "salamander_slice")) {
                 const E = W.salamander_slice;
                 const items: []const @typeInfo(V).pointer.child = v;
-                if (@typeInfo(V).pointer.child == E) return .init(items);
+                if (@typeInfo(V).pointer.child == E) return .init(if (own) try a.dupe(E, items) else items);
                 const out = try a.alloc(E, items.len);
-                for (items, out) |x, *o| o.* = try toWire(E, a, x);
+                for (items, out) |x, *o| o.* = try wire(own, E, a, x);
                 return .init(out);
             }
             var out: W = .{};
             inline for (info.field_names) |n| {
-                if (@hasField(V, n)) @field(out, n) = try toWire(@FieldType(W, n), a, @field(v, n));
+                if (@hasField(V, n)) @field(out, n) = try wire(own, @FieldType(W, n), a, @field(v, n));
             }
             return out;
         },
         .array => |arr| {
             var out: W = undefined;
-            for (v, &out) |x, *o| o.* = try toWire(arr.child, a, x);
+            for (v, &out) |x, *o| o.* = try wire(own, arr.child, a, x);
             return out;
         },
         .pointer => |ptr| {
             // A slice parameter, which crosses as Zig's
             const out = try a.alloc(ptr.child, v.len);
-            for (v, out) |x, *o| o.* = try toWire(ptr.child, a, x);
+            for (v, out) |x, *o| o.* = try wire(own, ptr.child, a, x);
             return out;
         },
-        .optional => |o| return if (v) |x| try toWire(o.child, a, x) else null,
+        .optional => |o| {
+            // Not optional itself
+            if (@typeInfo(@TypeOf(v)) != .optional and @TypeOf(v) != @TypeOf(null)) return try wire(own, o.child, a, v);
+            return if (v) |x| try wire(own, o.child, a, x) else null;
+        },
         else => return v,
     }
 }

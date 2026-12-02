@@ -1,5 +1,6 @@
 //! .NET's CoreCLR through hostfxr. Joins the runtime already in the process or starts one, then gets `[UnmanagedCallersOnly]` methods.
-//! A process gets one runtime, joinable only by the hostfxr that started it. .NET 10 or newer.
+//! The process's one .NET 10+ runtime, joined through the hostfxr that started it or its host's
+//! `create_delegate`, like Unity's.
 //! On Linux a Zig host wants `.signal_stack_size = null` in its `std_options`, since .NET's 256KB threads can't fit Zig's signal stack.
 
 const std = @import("std");
@@ -15,7 +16,7 @@ pub const Error = error{
     InvalidUtf8,
     /// `join_only`, and no runtime is running
     NotRunning,
-    /// A runtime's running, but something other than hostfxr started it, so it can't be joined
+    /// A runtime's running, started by something other than hostfxr that gives no way in
     NotHostedByFxr,
     /// No installed .NET to start a runtime from
     NoDotnet,
@@ -53,7 +54,6 @@ pub fn lastStatus() i32 {
 threadlocal var last_status: i32 = 0;
 
 pub const Host = struct {
-    api: fxr.Api,
     io: std.Io,
     /// It joined a runtime that was already running, rather than starting one.
     joined: bool,
@@ -66,7 +66,7 @@ pub const Host = struct {
         var dotnet_root: ?[]u8 = null;
         defer if (dotnet_root) |r| a.free(r);
         const lib = sys.library.find(fxr.library_name) orelse lib: {
-            if (running()) return error.NotHostedByFxr;
+            if (running()) return joinOwnHost(io);
             if (options.join_only) return error.NotRunning;
             dotnet_root = if (options.dotnet_root) |r| try a.dupe(u8, r) else try dotnet.root(a, io);
             const path = try dotnet.hostfxr(a, io, dotnet_root orelse return error.NoDotnet) orelse return error.NoDotnet;
@@ -101,7 +101,6 @@ pub const Host = struct {
         // The delegates outlive the context
         defer _ = api.close(handle.?);
         return .{
-            .api = api,
             .io = io,
             .joined = s == fxr.status.host_already_initialized or s == fxr.status.different_runtime_properties,
             .load_and_get = @ptrCast(@alignCast(try delegate(api, handle.?, .load_assembly_and_get_function_pointer))),
@@ -150,6 +149,27 @@ pub const Host = struct {
         return @ptrCast(@alignCast(out orelse return error.NotFound));
     }
 };
+
+/// The delegates hostfxr would give are `ComponentActivator`'s, which the runtime's host can give too.
+fn joinOwnHost(io: std.Io) Error!Host {
+    const clr = sys.library.find(fxr.coreclr_name) orelse return error.NotRunning;
+    // Unity's: `coreclr_create_delegate` with the handle and domain it started the runtime with
+    const at = sys.library.symbol(clr, "unity_coreclr_create_delegate") orelse return error.NotHostedByFxr;
+    const create: *const fn ([*:0]const u8, [*:0]const u8, [*:0]const u8) callconv(.c) ?*const anyopaque = @ptrCast(@alignCast(at));
+    const Activator = struct {
+        fn get(c: @TypeOf(create), comptime method: [:0]const u8) Error!*const anyopaque {
+            return c("System.Private.CoreLib", "Internal.Runtime.InteropServices.ComponentActivator", method) orelse error.NoDelegate;
+        }
+    };
+    return .{
+        .io = io,
+        .joined = true,
+        .load_and_get = @ptrCast(@alignCast(try Activator.get(create, "LoadAssemblyAndGetFunctionPointer"))),
+        .get = @ptrCast(@alignCast(try Activator.get(create, "GetFunctionPointer"))),
+        .load_assembly = @ptrCast(@alignCast(try Activator.get(create, "LoadAssembly"))),
+        .load_assembly_bytes = @ptrCast(@alignCast(try Activator.get(create, "LoadAssemblyBytes"))),
+    };
+}
 
 fn loadApi(lib: *anyopaque) Error!fxr.Api {
     const info = @typeInfo(fxr.Api).@"struct";

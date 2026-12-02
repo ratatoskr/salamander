@@ -314,6 +314,12 @@ pub fn Resolver(comptime T: type, comptime Errors: ?type) type {
             self.obj().reject(rt.lowerError(Errors, err));
         }
 
+        /// Settles with a plain value, copied, text and all, into memory kept with it.
+        pub fn settleCopy(self: *const Self, v: anytype) void {
+            if (V == void) return self.resolve({});
+            self.resolve(rt.toWireOwned(V, self.allocator(), v) catch return self.fail(error.OutOfMemory));
+        }
+
         /// Memory kept with the value, for what it points at, good till the taker's thread takes another. Before settling only.
         pub fn allocator(self: *const Self) std.mem.Allocator {
             return holding(@ptrCast(self));
@@ -412,6 +418,24 @@ test "then on a queue waits for the poll" {
     try testing.expectEqual(1, q.poll());
     try testing.expectEqual(42, got.value);
     try testing.expectEqual(std.Thread.getCurrentId(), got.thread);
+}
+
+test "settleCopy keeps text and slices past the value it came from" {
+    const Item = extern struct { name: rt.String = .{}, tags: rt.Slice(rt.String) = .{} };
+    const Plain = struct { name: []const u8, tags: []const []const u8 };
+    const pair = try Promise([]const Item, null).make();
+    {
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        const tags = try a.dupe([]const u8, &.{ try a.dupe(u8, "red"), try a.dupe(u8, "big") });
+        const items = try a.dupe(Plain, &.{.{ .name = try a.dupe(u8, "box"), .tags = tags }});
+        pair.resolver.settleCopy(items);
+    }
+    const got = try pair.promise.wait();
+    try testing.expectEqual(1, got.len);
+    try testing.expectEqualStrings("box", got[0].name.get());
+    try testing.expectEqualStrings("big", got[0].tags.get()[1].get());
 }
 
 test "cancelling tells the resolver" {
