@@ -665,7 +665,8 @@ pub fn toWireOwned(comptime W: type, a: std.mem.Allocator, v: anytype) error{Out
 
 fn wire(comptime own: bool, comptime W: type, a: std.mem.Allocator, v: anytype) error{OutOfMemory}!W {
     const V = @TypeOf(v);
-    if (V == W) return v;
+    // Owned, what points elsewhere is copied even when it's already the wire's type
+    if (V == W and !(own and pointsElsewhere(W))) return v;
     switch (@typeInfo(W)) {
         .@"struct" => |info| {
             // A tagged union, as its tag and payload
@@ -688,7 +689,7 @@ fn wire(comptime own: bool, comptime W: type, a: std.mem.Allocator, v: anytype) 
                 for (items, out) |x, *o| o.* = try wire(own, E, a, x);
                 return .init(out);
             }
-            var out: W = .{};
+            var out: W = if (V == W) v else .{};
             inline for (info.field_names) |n| {
                 if (@hasField(V, n)) @field(out, n) = try wire(own, @FieldType(W, n), a, @field(v, n));
             }
@@ -712,6 +713,15 @@ fn wire(comptime own: bool, comptime W: type, a: std.mem.Allocator, v: anytype) 
         },
         else => return v,
     }
+}
+
+/// A plain slice, or a plain struct that may hold one, which an owned copy has to follow.
+fn pointsElsewhere(comptime T: type) bool {
+    return switch (@typeInfo(T)) {
+        .pointer => |p| p.size == .slice,
+        .@"struct" => |s| s.layout != .@"extern" and !@hasDecl(T, "salamander_slice"),
+        else => false,
+    };
 }
 
 /// `w`, a wire value, as plain type `P`. Text points where `w`'s did, changed slices go in `a`.

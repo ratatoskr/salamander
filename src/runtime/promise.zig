@@ -438,6 +438,25 @@ test "settleCopy keeps text and slices past the value it came from" {
     try testing.expectEqualStrings("big", got[0].tags.get()[1].get());
 }
 
+test "settleCopy copies plain text and slices that are already the wire's type" {
+    const pair = try Promise([]const u8, null).make();
+    {
+        var hex: [4]u8 = "beef".*;
+        pair.resolver.settleCopy(@as([]const u8, &hex));
+        hex = "dead".*;
+    }
+    try testing.expectEqualStrings("beef", try pair.promise.wait());
+
+    const Pair = struct { a: u32, b: u32 };
+    const many = try Promise([]const Pair, null).make();
+    {
+        var items = [_]Pair{.{ .a = 1, .b = 2 }};
+        many.resolver.settleCopy(@as([]const Pair, &items));
+        items[0].a = 9;
+    }
+    try testing.expectEqual(1, (try many.promise.wait())[0].a);
+}
+
 test "cancelling tells the resolver" {
     const pair = try Promise([]const u8, null).make();
     pair.promise.cancel();
