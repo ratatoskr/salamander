@@ -23,6 +23,8 @@ pub const Options = struct {
     source: []const u8 = "",
     /// How each language names and declares things, in the order docs show them.
     langs: []const lang.Names = &.{},
+    /// Folders of other schemas, like a dependency's `name/`, whose things are left out but still named.
+    external: []const []const u8 = &.{},
 };
 
 pub fn write(gpa: std.mem.Allocator, s: Schema, w: *std.Io.Writer, options: Options) Error!void {
@@ -73,32 +75,32 @@ const Gen = struct {
 
         try g.j.objectField("types");
         try g.j.beginArray();
-        for (g.s.types) |*t| if (!std.mem.eql(u8, t.name, Schema.signature_name)) try g.typeDecl(t);
+        for (g.s.types) |*t| if (!std.mem.eql(u8, t.name, Schema.signature_name) and g.ours(t.at)) try g.typeDecl(t);
         try g.j.endArray();
 
         try g.j.objectField("traits");
         try g.j.beginArray();
-        for (g.s.traits) |*t| try g.trait(t);
+        for (g.s.traits) |*t| if (g.ours(t.at)) try g.trait(t);
         try g.j.endArray();
 
         try g.j.objectField("constants");
         try g.j.beginArray();
-        for (g.s.constants) |*c| try g.constant(c, null);
+        for (g.s.constants) |*c| if (g.ours(c.at)) try g.constant(c, null);
         try g.j.endArray();
 
         try g.j.objectField("functions");
         try g.j.beginArray();
-        for (g.s.functions) |*m| try g.method(m, .top);
+        for (g.s.functions) |*m| if (g.ours(m.at)) try g.method(m, .top);
         try g.j.endArray();
 
         try g.j.objectField("statics");
         try g.j.beginArray();
-        for (g.s.statics) |*v| try g.static(v, null);
+        for (g.s.statics) |*v| if (g.ours(v.at)) try g.static(v, null);
         try g.j.endArray();
 
         try g.j.objectField("impls");
         try g.j.beginArray();
-        for (g.s.impls) |*i| try g.impl(i);
+        for (g.s.impls) |*i| if (g.ours(i.at)) try g.impl(i);
         try g.j.endArray();
         try g.j.endObject();
     }
@@ -119,11 +121,25 @@ const Gen = struct {
             const line_end = std.mem.indexOfScalarPos(u8, src, name_end, '\n') orelse src.len;
             const text_start = @min(line_end + 1, src.len);
             const next = std.mem.indexOfPos(u8, src, text_start, "\n" ++ Schema.bundle_marker);
-            try g.file(src[name_start..name_end], src[text_start..if (next) |n| n + 1 else src.len]);
             any = true;
+            if (g.external(src[name_start..name_end])) continue;
+            try g.file(src[name_start..name_end], src[text_start..if (next) |n| n + 1 else src.len]);
         }
         if (!any) try g.file(g.o.label, src);
         try g.j.endArray();
+    }
+
+    /// Whether what's at `at` is this schema's, not an `external` one's.
+    fn ours(g: *const Gen, at: usize) bool {
+        if (g.o.external.len == 0 or g.o.source.len == 0 or at > g.o.source.len) return true;
+        return !g.external(Schema.fileOf(g.o.source, at));
+    }
+
+    fn external(g: *const Gen, file_name: []const u8) bool {
+        for (g.o.external) |e| {
+            if (file_name.len > e.len and std.mem.startsWith(u8, file_name, e) and file_name[e.len] == '/') return true;
+        }
+        return false;
     }
 
     fn file(g: *Gen, name: []const u8, text: []const u8) Error!void {
@@ -571,6 +587,38 @@ test "types, docs and layouts" {
     const param = hi.get("params").?.array.items[0].object.get("type").?.object;
     try std.testing.expectEqualStrings("T.P", param.get("pointer").?.object.get("named").?.string);
     try std.testing.expectEqualStrings("struct", param.get("pointer").?.object.get("of").?.string);
+}
+
+test "external folders' things are named, not written" {
+    const source =
+        \\file "dep/d.sal";
+        \\// The dependency's.
+        \\
+        \\namespace D;
+        \\
+        \\struct S { u32 x; }
+        \\file "own.sal";
+        \\namespace O;
+        \\
+        \\struct Mine { D.S s; }
+        \\
+    ;
+    var parsed = try salamander_schema.parse(std.testing.allocator, source, .{}, null);
+    defer parsed.deinit();
+    var out: std.Io.Writer.Allocating = .init(std.testing.allocator);
+    defer out.deinit();
+    try write(std.testing.allocator, parsed.schema, &out.writer, .{ .source = source, .external = &.{"dep"} });
+
+    const v = try std.json.parseFromSlice(std.json.Value, std.testing.allocator, out.written(), .{});
+    defer v.deinit();
+    const o = v.value.object;
+    try std.testing.expectEqual(1, o.get("files").?.array.items.len);
+    try std.testing.expectEqualStrings("own.sal", o.get("files").?.array.items[0].object.get("name").?.string);
+    const types_ = o.get("types").?.array.items;
+    try std.testing.expectEqual(1, types_.len);
+    try std.testing.expectEqualStrings("O.Mine", types_[0].object.get("name").?.string);
+    const field = types_[0].object.get("fields").?.array.items[0].object.get("type").?.object;
+    try std.testing.expectEqualStrings("D.S", field.get("named").?.string);
 }
 
 test "each language's names, from its Names" {

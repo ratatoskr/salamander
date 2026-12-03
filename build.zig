@@ -544,7 +544,7 @@ pub const JsonOptions = struct {
     namespace: []const u8 = "",
     /// Like `freecam/=Freecam`, see `ZigOptions.file_namespaces`.
     file_namespaces: []const []const u8 = &.{},
-    /// Other folders' `.sal` files, named `name/...`, like a dependency's.
+    /// Other folders' `.sal` files, named `name/...`, like a dependency's. Their things are only named.
     with: []const ZigOptions.With = &.{},
     /// Annotations that stand for a static, like `wraith.Instance=Sig`, see `ZigOptions.instances`.
     instances: []const []const u8 = &.{},

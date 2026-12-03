@@ -160,7 +160,7 @@ pub fn main(init: std.process.Init) !void {
     else if (is_lua)
         salamander_types.luals.globals(&out.writer, parsed.schema, source, &.{}, module)
     else if (is_json)
-        salamander_json.write(arena, parsed.schema, &out.writer, .{ .label = label, .source = source, .langs = try langsFor(arena, parsed.schema, .{
+        salamander_json.write(arena, parsed.schema, &out.writer, .{ .label = label, .source = source, .external = try withNames(arena, with.items), .langs = try langsFor(arena, parsed.schema, .{
             .label = label,
             .source = source,
             .runtime = runtime,
@@ -214,6 +214,13 @@ const LangOptions = struct {
 };
 
 /// Every language's spellings, in the docs' order. One whose generator can't write the schema is left out, saying why.
+/// The `--with` folders' names, whose things JSON leaves to their own.
+fn withNames(arena: std.mem.Allocator, with: []const [2][]const u8) ![]const []const u8 {
+    const out = try arena.alloc([]const u8, with.len);
+    for (with, out) |w, *o| o.* = w[0];
+    return out;
+}
+
 fn langsFor(arena: std.mem.Allocator, s: Schema, o: LangOptions) ![]const salamander_lang.Names {
     var out: std.ArrayList(salamander_lang.Names) = .empty;
     const ts = try arena.create(salamander_types.ts.Names);
