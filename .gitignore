@@ -3,6 +3,10 @@
 /zig-out/
 /zig-pkg/
 
+# .NET
+bin/
+obj/
+
 # General
 *.temp
 *.cache
