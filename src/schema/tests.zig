@@ -861,3 +861,35 @@ test "a constant's mistakes" {
         return error.TestUnexpectedResult;
     }
 }
+
+test "fields can have defaults, which have to fit" {
+    var parsed = try parseTest(
+        \\struct Vec3 { f32 x; f32 y; f32 z; }
+        \\enum Mode : u8 { walk, run }
+        \\struct Move {
+        \\    Vec3 scale = { x: 1, y: 1, z: 1 };
+        \\    f32 weight = 0.5;
+        \\    u32 tries = 3;
+        \\    Mode mode = run;
+        \\    string name = "kai";
+        \\    bool on = true;
+        \\}
+    , .{});
+    defer parsed.deinit();
+    const s = parsed.schema;
+    const move = s.findType("Move").?;
+    try testing.expectEqual(3, s.findField(move, "tries").?.default.?.int);
+    try testing.expectEqualStrings("run", s.findField(move, "mode").?.default.?.name);
+    try testing.expectEqualStrings("y", s.findField(move, "scale").?.default.?.fields[1].name);
+
+    const bad = [_][]const u8{
+        "struct S { u8 n = 300; }",
+        "struct S { u8 n = \"text\"; }",
+        "enum E : u8 { a } struct S { E e = b; }",
+        "struct V { f32 x; } struct S { V v = { y: 1 }; }",
+        "struct V { f32 x; } struct S { V v = { x: 1, x: 2 }; }",
+        "union U { u32 a = 1; f32 b; }",
+    };
+    var diag: Schema.Diagnostic = .{};
+    for (bad) |text| try testing.expectError(error.InvalidSchema, schema.parse(testing.allocator, text, .{}, &diag));
+}

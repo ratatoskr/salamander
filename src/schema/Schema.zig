@@ -411,6 +411,26 @@ pub const Field = struct {
     offset: usize = Type.auto,
     at: Pos = 0,
     annotations: []const Annotation = &.{},
+    /// From `= value`, what it is when nothing's said. Zeroes without one.
+    default: ?*const Default = null,
+};
+
+/// A field's value when nothing's said, like `f32 weight = 1;` or `Vec3 scale = { x: 1, y: 1, z: 1 };`.
+pub const Default = union(enum) {
+    int: i128,
+    float: f64,
+    bool: bool,
+    string: []const u8,
+    /// An enum's value
+    name: []const u8,
+    /// A struct's, field by field. Ones left out have their own defaults
+    fields: []const Named,
+
+    pub const Named = struct {
+        name: []const u8,
+        value: Default,
+        at: Pos = 0,
+    };
 };
 
 pub const Enum = struct {

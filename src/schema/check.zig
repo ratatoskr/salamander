@@ -306,6 +306,7 @@ const Checker = struct {
         const base_size: usize = if (c.s.baseOf(t)) |b| b.size else 0;
         for (st.fields, 0..) |f, i| {
             if (f.type == .array and f.type.array.count != null) try c.counted(t, f) else try c.ref(f.type, .field, f.at);
+            if (f.default) |d| try c.default(f.type, d.*, f.name, f.at, 0);
             const size = (c.s.memory(f.type) orelse unreachable).size;
             for (st.fields[0..i]) |o| if (std.mem.eql(u8, f.name, o.name)) return c.fail(f.at, "{s} already has a {s}", .{ t.name, f.name });
             if (c.s.baseOf(t)) |b| if (c.s.findField(b, f.name) != null) return c.fail(f.at, "{s}.{s} is already in its base {s}", .{ t.name, f.name, b.name });
@@ -472,6 +473,50 @@ const Checker = struct {
                     if (target_item.source == .alias) return c.fail(it.at, "{s} is itself '= fn', so point at {s}", .{ target, target_item.source.alias });
                 },
             }
+        }
+    }
+
+    /// That a field's default fits its type.
+    fn default(c: Checker, r: Ref, d: Schema.Default, name: []const u8, at: usize, depth: usize) Error!void {
+        if (depth > c.s.types.len) return c.fail(at, "{s}'s default goes too deep", .{name});
+        switch (r) {
+            .prim => |prim| {
+                const ok = switch (d) {
+                    .int => |n| blk: {
+                        if (prim.isFloat()) break :blk true;
+                        if (!prim.isInt()) break :blk false;
+                        const bits: u16 = @intCast(prim.size(c.s.pointer_size) * 8);
+                        const min: i128 = if (prim.isSigned()) -(@as(i128, 1) << @intCast(bits - 1)) else 0;
+                        const max: i128 = if (prim.isSigned()) (@as(i128, 1) << @intCast(bits - 1)) - 1 else (@as(i128, 1) << @intCast(bits)) - 1;
+                        if (n < min or n > max) return c.fail(at, "{s} = {d} doesn't fit in a {t}", .{ name, n, prim });
+                        break :blk true;
+                    },
+                    .float => prim.isFloat(),
+                    .bool => prim == .bool,
+                    .string => prim == .string,
+                    .name, .fields => false,
+                };
+                if (!ok) return c.fail(at, "{s} is a {t}, so it can't default to a {t}", .{ name, prim, d });
+            },
+            .named => |n| {
+                const t = c.s.findType(n) orelse return c.fail(at, "{s}: there's no type {s}", .{ name, n });
+                switch (t.kind) {
+                    .@"enum" => {
+                        if (d != .name) return c.fail(at, "{s} is the enum {s}, so its default is one of its names", .{ name, n });
+                        if (Schema.enumValue(t, d.name) == null) return c.fail(at, "{s} has no {s}", .{ n, d.name });
+                    },
+                    .@"struct" => |st| {
+                        if (d != .fields or st.tagged != null) return c.fail(at, "{s} is the struct {s}, so its default is {{ field: value, .. }}", .{ name, n });
+                        for (d.fields, 0..) |fd, i| {
+                            for (d.fields[0..i]) |o| if (std.mem.eql(u8, o.name, fd.name)) return c.fail(fd.at, "{s} is set twice", .{fd.name});
+                            const f = c.s.findField(t, fd.name) orelse return c.fail(fd.at, "{s} has no {s}", .{ n, fd.name });
+                            try c.default(f.type, fd.value, fd.name, fd.at, depth + 1);
+                        }
+                    },
+                    else => return c.fail(at, "{s} is a {s}, which has no default", .{ name, n }),
+                }
+            },
+            else => return c.fail(at, "{s} is a {f}, which has no default", .{ name, r }),
         }
     }
 

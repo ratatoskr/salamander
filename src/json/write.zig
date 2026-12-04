@@ -47,6 +47,24 @@ const Gen = struct {
         try g.j.write(v);
     }
 
+    /// A field's default as JSON: a struct's as an object, an enum's as its name.
+    fn defaultValue(g: *Gen, d: Schema.Default) Error!void {
+        switch (d) {
+            .int => |n| try g.j.write(n),
+            .float => |x| try g.j.write(x),
+            .bool => |b| try g.j.write(b),
+            .string, .name => |text| try g.j.write(text),
+            .fields => |list| {
+                try g.j.beginObject();
+                for (list) |x| {
+                    try g.j.objectField(x.name);
+                    try g.defaultValue(x.value);
+                }
+                try g.j.endObject();
+            },
+        }
+    }
+
     fn root(g: *Gen) Error!void {
         try g.j.beginObject();
         try g.field("salamander", format_version);
@@ -244,6 +262,10 @@ const Gen = struct {
                     try g.j.objectField("type");
                     try g.ref(f.type);
                     if (f.offset != Schema.Type.auto) try g.field("offset", f.offset);
+                    if (f.default) |d| {
+                        try g.j.objectField("default");
+                        try g.defaultValue(d.*);
+                    }
                     if (g.s.memory(f.type)) |m| {
                         try g.field("size", m.size);
                         try g.field("align", m.alignment);

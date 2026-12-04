@@ -7,6 +7,8 @@ const rt = @import("salamander_runtime");
 const dyn = @import("salamander_dyn");
 
 pub const abi = @import("abi.zig");
+pub const memory = @import("memory.zig");
+pub const values = @import("value.zig");
 
 const Schema = salamander_schema.Schema;
 const plan = salamander_schema.plan;
@@ -311,4 +313,6 @@ fn handle(frame: *dyn.Frame, l: *const abi.Lowered, ctx: usize, dispatch: Dispat
 
 test {
     _ = @import("tests.zig");
+    _ = memory;
+    _ = values;
 }

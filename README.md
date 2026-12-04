@@ -93,7 +93,19 @@ Every language writes a value's JSON the same way:
 - `blob` is base64.
 - 64-bit integers past ±2^53 are strings, and NaN and infinities are `"NaN"`, `"Infinity"` and `"-Infinity"`.
 
-Untagged unions, pointers and objects have no JSON. Reading ignores unknown fields and keeps defaults for missing ones. Zig has it as `rt.json`.
+Untagged unions, pointers and objects have no JSON. Reading ignores unknown fields and keeps defaults for missing ones. Zig has it as `rt.json`, and as `bind.values` for a schema parsed at runtime, which also copies, frees and compares values.
+
+## Defaults
+
+```
+struct Transform {
+    Vec3 position;
+    Quat rotation = { w: 1 };
+    Vec3 scale = { x: 1, y: 1, z: 1 };
+}
+```
+
+A field can say what it is when nothing's said: a number, a bool, a string, an enum's name, or a struct's fields, the rest of which keep their own. A struct holding one gets it too. Zig's generated types have them, and so do `bind.values.init` and JSON read into such a value. Other languages start at zero.
 
 ## Tagged unions
 

@@ -4,7 +4,7 @@
 const std = @import("std");
 const salamander_schema = @import("salamander_schema");
 
-const memory = @import("memory.zig");
+const memory = @import("salamander_bind").memory;
 
 const Schema = salamander_schema.Schema;
 const Ref = Schema.Ref;

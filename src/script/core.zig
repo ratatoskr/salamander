@@ -10,7 +10,7 @@ const bind = @import("salamander_bind");
 const Schema = salamander_schema.Schema;
 const Ref = Schema.Ref;
 const Allocator = std.mem.Allocator;
-const memory = @import("memory.zig");
+const memory = bind.memory;
 const views = @import("views.zig");
 
 pub const Gate = @import("Gate.zig");

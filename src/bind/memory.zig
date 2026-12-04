@@ -3,11 +3,11 @@
 const std = @import("std");
 const salamander_schema = @import("salamander_schema");
 const rt = @import("salamander_runtime");
-const bind = @import("salamander_bind");
 
 const Schema = salamander_schema.Schema;
 const Ref = Schema.Ref;
-const Shape = bind.abi.Shape;
+const abi = @import("abi.zig");
+const Shape = abi.Shape;
 
 /// Arrays included.
 pub fn shapeOf(s: Schema, r: Ref) Shape {
@@ -15,7 +15,7 @@ pub fn shapeOf(s: Schema, r: Ref) Shape {
         const m = s.memory(r).?;
         return .{ .size = m.size, .alignment = m.alignment };
     }
-    return bind.abi.shapeOf(s, r);
+    return abi.shapeOf(s, r);
 }
 
 /// Zeroed.

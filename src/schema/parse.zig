@@ -1025,6 +1025,27 @@ const Parser = struct {
         return .{ .int = if (negative) -n else n };
     }
 
+    /// A field's `= value`: a literal, an enum value's name, or `{ field: value, .. }` for a struct.
+    fn defaultValue(p: *P) Error!Schema.Default {
+        if (p.tok.tag == .l_brace) {
+            _ = p.advance();
+            var list: List(Schema.Default.Named) = .{};
+            while (p.tok.tag != .r_brace) {
+                const at = p.tok.start;
+                const n = try p.name("a field's name");
+                _ = try p.expect(.colon, "':'");
+                try list.append(p, .{ .name = n, .value = try p.defaultValue(), .at = @intCast(at) });
+                if (p.tok.tag == .comma) _ = p.advance() else if (p.tok.tag != .r_brace) return p.unexpected("',' or '}}'");
+            }
+            _ = p.advance();
+            return .{ .fields = try list.done(p) };
+        }
+        if (p.tok.tag == .ident and !p.isKeyword("true") and !p.isKeyword("false")) return .{ .name = p.text(p.advance()) };
+        return switch (try p.literal()) {
+            inline else => |v, tag| @unionInit(Schema.Default, @tagName(tag), v),
+        };
+    }
+
     // Declarations
 
     /// The `use`s at the top of a file, or of each file in a bundle, after a tool's own.
@@ -1327,8 +1348,13 @@ const Parser = struct {
                 try fields.append(p, .{ .name = n, .type = .{ .named = bits_name }, .offset = offset, .at = @intCast(at), .annotations = fa.extra });
                 continue;
             }
+            const default: ?*const Schema.Default = if (p.tok.tag == .equal) blk: {
+                if (is_union) return p.fail(p.tok.start, "{s}.{s}: a union's fields share their memory, so they have no default", .{ type_name, n });
+                _ = p.advance();
+                break :blk try p.box(Schema.Default, try p.defaultValue());
+            } else null;
             _ = try p.expect(.semicolon, "';'");
-            if (!fa.absent) try fields.append(p, .{ .name = n, .type = ty, .offset = offset, .at = @intCast(at), .annotations = fa.extra });
+            if (!fa.absent) try fields.append(p, .{ .name = n, .type = ty, .offset = offset, .at = @intCast(at), .annotations = fa.extra, .default = default });
         }
         _ = p.advance();
         p.optionalSemicolon();

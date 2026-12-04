@@ -496,7 +496,7 @@ const Gen = struct {
             try w.writeAll("    ");
             try g.fieldHead(true, f);
             try w.writeAll(" = ");
-            try g.plainDefault(f.type);
+            try g.fieldDefault(true, f);
             try w.writeAll(",\n");
         };
         try g.structConstants(t, &names);
@@ -596,6 +596,64 @@ const Gen = struct {
             .optional => |c| if (c.* == .pointer) try g.memType(r) else try g.plainType(c.*),
             else => try g.memType(r),
         }
+    }
+
+    /// A field's `= value`, or its type's defaults, or zeroes.
+    fn fieldDefault(g: *Gen, plain: bool, f: Schema.Field) Error!void {
+        if (f.default) |d| return g.valueOf(plain, f.type, d.*, 0);
+        if (g.hasDefaults(f.type, 0)) return g.structValue(plain, f.type.named, &.{}, 0);
+        if (plain) return g.plainDefault(f.type);
+        try g.w.writeAll("std.mem.zeroes(");
+        try g.memType(f.type);
+        try g.w.writeAll(")");
+    }
+
+    /// A struct with a default somewhere in it, so zeroes aren't its default.
+    fn hasDefaults(g: *Gen, r: Ref, depth: usize) bool {
+        if (r != .named or depth > g.s.types.len) return false;
+        const t = g.s.findType(r.named) orelse return false;
+        if (t.kind != .@"struct" or t.kind.@"struct".tagged != null) return false;
+        var at: ?*const Schema.Type = t;
+        while (at) |cur| : (at = g.s.baseOf(cur)) for (cur.kind.@"struct".fields) |f| {
+            if (f.default != null or g.hasDefaults(f.type, depth + 1)) return true;
+        };
+        return false;
+    }
+
+    fn valueOf(g: *Gen, plain: bool, r: Ref, d: Schema.Default, depth: usize) Error!void {
+        const w = g.w;
+        switch (d) {
+            .int => |n| try w.print("{d}", .{n}),
+            .float => |x| try w.print("{d}", .{x}),
+            .bool => |b| try w.writeAll(if (b) "true" else "false"),
+            .string => |text| if (plain)
+                try w.print("\"{f}\"", .{std.zig.fmtString(text)})
+            else
+                try w.print(".{{ .ptr = \"{f}\", .len = {d} }}", .{ std.zig.fmtString(text), text.len }),
+            .name => |n| try w.print(".{f}", .{id(n)}),
+            .fields => |given| try g.structValue(plain, r.named, given, depth),
+        }
+    }
+
+    /// Every field of struct `name`, the ones in `given` as they say and the rest as their own defaults.
+    fn structValue(g: *Gen, plain: bool, name: []const u8, given: []const Schema.Default.Named, depth: usize) Error!void {
+        const w = g.w;
+        const t = g.s.findType(name).?;
+        try w.writeAll(".{ ");
+        var chain: std.ArrayList(*const Schema.Type) = .empty;
+        var at: ?*const Schema.Type = t;
+        while (at) |cur| : (at = g.s.baseOf(cur)) try chain.insert(g.a, 0, cur);
+        var first = true;
+        for (chain.items) |cur| for (cur.kind.@"struct".fields) |f| {
+            if (!first) try w.writeAll(", ");
+            first = false;
+            try w.print(".{f} = ", .{id(f.name)});
+            const set = for (given) |x| {
+                if (std.mem.eql(u8, x.name, f.name)) break x.value;
+            } else null;
+            if (set) |v| try g.valueOf(plain, f.type, v, depth + 1) else try g.fieldDefault(plain, f);
+        };
+        try w.writeAll(" }");
     }
 
     fn plainDefault(g: *Gen, r: Ref) Error!void {
@@ -803,11 +861,10 @@ const Gen = struct {
                 try w.writeAll("    ");
                 try g.fieldHead(false, f.field);
                 if (f.alignment < f.natural) try w.print(" align({d})", .{f.alignment});
-                // Zero, like the comptime types, outside unions
+                // Its default, or zero like the comptime types, outside unions
                 if (t.kind != .@"union") {
-                    try w.writeAll(" = std.mem.zeroes(");
-                    try g.memType(f.field.type);
-                    try w.writeAll(")");
+                    try w.writeAll(" = ");
+                    try g.fieldDefault(false, f.field);
                 }
                 try w.writeAll(",\n");
             },
@@ -1660,4 +1717,30 @@ test "Names give what the writer declares" {
         .static = "fn instance() anyerror!?*G.Player",
         .constant = "const G_max_players: u32",
     });
+}
+
+test "fields have their defaults, and structs holding them theirs" {
+    var diag: Schema.Diagnostic = .{};
+    var parsed = try salamander_schema.parse(std.testing.allocator,
+        \\struct Vec3 { f32 x; f32 y; f32 z; }
+        \\enum Mode : u8 { walk, run }
+        \\struct Move { Vec3 at; Vec3 scale = { x: 1, y: 1, z: 1 }; Mode mode = run; string name = "kai"; }
+        \\struct Holder { Move move; }
+    , .{ .pointer_size = 8 }, &diag);
+    defer parsed.deinit();
+    var out: std.Io.Writer.Allocating = .init(std.testing.allocator);
+    defer out.deinit();
+    try write(std.testing.allocator, parsed.schema, &out.writer, .{}, &diag);
+    const text = out.written();
+    const want = [_][]const u8{
+        "scale: Vec3 = .{ .x = 1, .y = 1, .z = 1 },",
+        "mode: Mode = .run,",
+        "name: []const u8 = \"kai\",",
+        "name: rt.String = .{ .ptr = \"kai\", .len = 3 },",
+        "move: Move = .{ .at = std.mem.zeroes(Vec3), .scale = .{ .x = 1, .y = 1, .z = 1 }, .mode = .run, .name = \"kai\" },",
+    };
+    for (want) |part| if (std.mem.indexOf(u8, text, part) == null) {
+        std.debug.print("missing: {s}\n\n{s}\n", .{ part, text });
+        return error.TestUnexpectedResult;
+    };
 }
